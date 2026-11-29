@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 TEMPLATES.env.globals.update(KIND_ZH=KIND_ZH, STATUS_ZH=STATUS_ZH)
 PAGE_SIZE = 100
+MESSAGES_PER_CARD = 15
 COOKIE = "__session"
 SESSION_HOURS = 12
 
@@ -231,9 +232,23 @@ def build_router(get_bot: Callable) -> APIRouter:
     @r.get("/messages", response_class=HTMLResponse)
     def messages(request: Request, group: str = "", q: str = "", page: int = 1):
         db = get_bot().db
+        feedback = db.all_feedback()
+        if not group and not q.strip():
+            # 預設：每個群組一張卡片，直接顯示最近的訊息
+            cards = []
+            for g in db.groups():
+                recent, total = db.messages_page(g["id"], "", 1, MESSAGES_PER_CARD)
+                _mark_used(recent, feedback)
+                cards.append({"g": g, "label": db.group_label(g["id"]), "msgs": recent, "total": total,
+                              "mode": db.group_mode(g)})
+            # 啟用中的群組在前，各自依最後訊息時間由新到舊
+            cards.sort(key=lambda c: c["g"].get("last_msg_at") or "", reverse=True)
+            cards.sort(key=lambda c: not c["g"].get("active"))
+            return render(request, "messages.html", cards=cards, msgs=None, group="", q="", page=1, pages=1, total=0,
+                          groups=db.groups(), label=db.group_label)
         msgs, total = db.messages_page(group, q.strip(), page, PAGE_SIZE)
-        _mark_used(msgs, db.all_feedback())
-        return render(request, "messages.html", msgs=msgs, group=group, q=q, page=page,
+        _mark_used(msgs, feedback)
+        return render(request, "messages.html", cards=None, msgs=msgs, group=group, q=q, page=page,
                       pages=max(1, -(-total // PAGE_SIZE)), total=total, groups=db.groups(), label=db.group_label)
 
     @r.get("/images/{mid}")

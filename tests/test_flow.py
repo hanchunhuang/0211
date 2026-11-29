@@ -743,3 +743,27 @@ def test_fix_report_flow(env, monkeypatch):
     assert "現況" in bot.db.get_kv(f"system_summary:{sid}")
     assert "系統現況摘要" in client.get(f"/admin/systems/{sid}/changelog.md").text
     assert "系統" in client.get("/admin/systems").text
+
+
+def test_ignored_groups_get_no_announcement_and_messages_by_group(env):
+    bot, line, client = env
+    ts = int(datetime(2026, 11, 21, 9, 0, tzinfo=TZ).timestamp() * 1000)
+    post(client, {"type": "join", "timestamp": ts, "source": {"type": "group", "groupId": GA}},
+         {"type": "join", "timestamp": ts, "source": {"type": "group", "groupId": GB}})
+    bot.db.set_group_mode(GA, "summary")                    # 甲：只歸納不分析（視為忽略公告）
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"), text_ev(GB, "U2", "匯出少了出貨日"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    iid = issue_by_title(bot, "匯出缺出貨日期")["id"]
+    pipeline.resolve_issue(bot.db, iid, "匯出加上出貨日期", "訂單 → 匯出", datetime(2026, 11, 22, tzinfo=TZ))
+    ann = pipeline.prepare_announcements(bot.db, bot.llm, bot.s, datetime(2026, 11, 23, 9, 0, tzinfo=TZ))
+    groups = [bot.db.announcement(a)["group_id"] for a in ann.draft_ids]
+    assert groups == [GB]                                    # 只發給乙
+    assert "預覽全文" in ann.admin_summary and "您好" not in ann.admin_summary   # 通知不貼全文
+
+    bot.s.admin_web_password = "pw"
+    client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
+    page = client.get("/admin/messages").text
+    assert "甲公司-系統群" in page and "乙公司-系統群" in page and "訂單匯出沒有出貨日期" in page
+    assert "只歸納" in page and "<select" not in page.split("<h1>原始訊息</h1>")[1]
+    one = client.get(f"/admin/messages?group={GB}").text
+    assert "匯出少了出貨日" in one and "訂單匯出沒有出貨日期" not in one

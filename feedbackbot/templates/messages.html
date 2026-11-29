@@ -3,17 +3,34 @@
 {% block body %}
 <h1>原始訊息</h1>
 <form class="filters" method="get">
-  <select name="group" aria-label="群組"><option value="">全部群組</option>
-    {% for g in groups %}<option value="{{ g.id }}" {{ 'selected' if g.id == group }}>{{ label(g.id) }}</option>{% endfor %}</select>
-  <input type="search" name="q" value="{{ q }}" placeholder="搜尋內容或發言者">
-  <button>搜尋</button><span class="sub">共 {{ total }} 則</span>
+  <input type="search" name="q" value="{{ q }}" placeholder="搜尋所有群組的內容或發言者" style="min-width:260px">
+  <button>搜尋</button>
+  {% if group or q %}<a href="/admin/messages">← 回到各群組</a>{% endif %}
 </form>
-<div class="card scroll">
-  {% if msgs %}<table>
-    <tr><th>時間</th><th>群組</th><th>發言者</th><th>內容</th><th></th></tr>
-    {% for m in msgs %}{% with show_group=True %}{% include "_msgrow.html" %}{% endwith %}{% endfor %}
-  </table>
-  <div class="pager">{% if page > 1 %}<a href="?group={{ group }}&q={{ q | urlencode }}&page={{ page - 1 }}">← 較新</a>{% endif %}<span class="sub">第 {{ page }}／{{ pages }} 頁</span>{% if page < pages %}<a href="?group={{ group }}&q={{ q | urlencode }}&page={{ page + 1 }}">較舊 →</a>{% endif %}</div>
-  {% else %}<div class="empty">沒有符合的訊息。</div>{% endif %}
-</div>
+
+{% if cards is not none %}
+  {% for c in cards %}
+  <div class="card" style="margin-bottom:14px">
+    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline">
+      <div><strong style="font-size:16px"><a href="/admin/groups/{{ c.g.id }}">{{ c.label }}</a></strong>
+        {% if not c.g.active %}<span class="pill">已離開</span>{% elif c.mode == 'off' %}<span class="pill">⏸ 不收集</span>{% elif c.mode == 'summary' %}<span class="pill">只歸納</span>{% endif %}
+        <span class="sub">共 {{ c.total }} 則{% if c.g.last_msg_at %}｜最後訊息 {{ c.g.last_msg_at | t }}{% endif %}</span></div>
+      {% if c.total > c.msgs | length %}<a href="/admin/messages?group={{ c.g.id }}">看全部 {{ c.total }} 則 →</a>{% endif %}
+    </div>
+    {% if c.msgs %}<div class="scroll" style="margin-top:6px"><table>
+      {% for m in c.msgs %}{% with show_group=False %}{% include "_msgrow.html" %}{% endwith %}{% endfor %}
+    </table></div>{% else %}<div class="empty">還沒有收集到訊息。</div>{% endif %}
+  </div>
+  {% else %}<div class="card empty">機器人還沒有加入任何群組。</div>{% endfor %}
+{% else %}
+  <h2>{% if group %}{{ label(group) }}{% else %}搜尋「{{ q }}」{% endif %}　<span class="sub">共 {{ total }} 則</span></h2>
+  <div class="card scroll">
+    {% if msgs %}<table>
+      <tr><th>時間</th>{% if not group %}<th>群組</th>{% endif %}<th>發言者</th><th>內容</th><th></th></tr>
+      {% for m in msgs %}{% with show_group=not group %}{% include "_msgrow.html" %}{% endwith %}{% endfor %}
+    </table>
+    <div class="pager">{% if page > 1 %}<a href="?group={{ group }}&q={{ q | urlencode }}&page={{ page - 1 }}">← 較新</a>{% endif %}<span class="sub">第 {{ page }}／{{ pages }} 頁</span>{% if page < pages %}<a href="?group={{ group }}&q={{ q | urlencode }}&page={{ page + 1 }}">較舊 →</a>{% endif %}</div>
+    {% else %}<div class="empty">沒有符合的訊息。</div>{% endif %}
+  </div>
+{% endif %}
 {% endblock %}

@@ -743,8 +743,8 @@ def prepare_announcements(db: DB, llm: LLM, settings: Settings, now: datetime | 
 
         # ---- 每個群組各自的修正公告 ----
         for g in db.groups(active_only=True):
-            if g.get("excluded"):
-                continue
+            if g.get("excluded") or g.get("summary_only"):
+                continue  # 「不收集」「只歸納不分析」的群組不發修正公告
             done = db.announced_issue_ids(g["id"])
             todo = [i for i in db.issues_for_group(g["id"]) if i["status"] == "resolved" and i["id"] not in done]
             if not todo:
@@ -762,7 +762,7 @@ def prepare_announcements(db: DB, llm: LLM, settings: Settings, now: datetime | 
             text = llm.announcement(db.group_label(g["id"]), items)
             res.draft_ids.append(db.add_announcement(g["id"], day, text, [i["id"] for i in todo], now))
 
-        res.admin_summary = _admin_announce_summary(db, res, settings.auto_push)
+        res.admin_summary = _admin_announce_summary(db, res, settings.auto_push, settings.public_base_url)
         return res
 
 
@@ -789,13 +789,16 @@ def _write_evaluation(db: DB, settings: Settings, day: str, issues: list, report
     return name
 
 
-def _admin_announce_summary(db: DB, res: AnnounceResult, auto_push: bool) -> str:
+def _admin_announce_summary(db: DB, res: AnnounceResult, auto_push: bool, base_url: str = "") -> str:
+    """給管理者的簡短通知（公告全文到後台或 /preview 看，避免 LINE 訊息過長、多耗則數）。"""
     if not res.draft_ids:
         return f"📣 {res.date}：沒有需要公告的修正。"
-    parts = [f"📣 {res.date} 修正公告草稿 {len(res.draft_ids)} 則", ""]
+    parts = [f"📣 {res.date} 修正公告草稿 {len(res.draft_ids)} 則"]
     for d in (db.announcement(i) for i in res.draft_ids):
-        parts += [f"【草稿 {d['id']}】→ {db.group_label(d['group_id'])}", d["text"], "—" * 10]
-    parts.append("將自動推播。" if auto_push else "確認無誤請回覆 /approve（全部）或 /approve 草稿編號；不要發送：/skip 草稿編號")
+        parts.append(f"• 草稿 {d['id']} → {db.group_label(d['group_id'])}（{len(json.loads(d['issue_ids']))} 個問題）")
+    parts.append("")
+    parts.append(f"預覽全文：{base_url}/admin/announcements" if base_url else "預覽全文：私訊 /preview 或到後台「公告」頁")
+    parts.append("將自動推播。" if auto_push else "發送：/approve（全部）或 /approve 草稿編號；不發：/skip 草稿編號")
     return "\n".join(parts)
 
 
