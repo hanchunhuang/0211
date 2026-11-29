@@ -264,7 +264,8 @@ class DB:
     def announced_issue_ids(self, group_id: str) -> set[int]:
         ids: set[int] = set()
         for a in self.s.find("announcements", [("group_id", "==", group_id)]):
-            if a["status"] == "sent":
+            # 已發送、或管理者按了「略過」（skipped：舊版的略過也算）→ 這些問題不再為這個群組產生草稿
+            if a["status"] in ("sent", "skipped"):
                 ids.update(json.loads(a["issue_ids"]))
         return ids
 
@@ -272,7 +273,7 @@ class DB:
         # 同一天同群組只保留最新一份草稿
         for a in self.s.find("announcements", [("group_id", "==", group_id)]):
             if a["for_date"] == for_date and a["status"] == "draft":
-                self.s.update("announcements", a["id"], {"status": "skipped"})
+                self.s.update("announcements", a["id"], {"status": "replaced"})  # 被新草稿取代
         aid = self.s.next_id("announcements")
         self.s.set("announcements", aid, {
             "id": aid, "group_id": group_id, "for_date": for_date, "text": text,

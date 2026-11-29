@@ -501,6 +501,10 @@ def build_router(get_bot: Callable) -> APIRouter:
             pipeline.send_announcements(bot.db, bot.line, bot.now(), [aid])
         elif action == "skip":
             bot.db.set_announcement_status(aid, "skipped", bot.now())
+        elif action == "restore":
+            a = bot.db.announcement(aid)
+            if a and a["status"] == "skipped":
+                bot.db.set_announcement_status(aid, "draft", bot.now())
         return back("/admin/announcements")
 
     # ------------------------------------------------------------ 報告

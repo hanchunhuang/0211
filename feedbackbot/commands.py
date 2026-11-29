@@ -189,7 +189,10 @@ def handle(ctx: Ctx, text: str) -> str:
         ids = [int(x) for x in re.findall(r"\d+", rest)]
         for i in ids:
             db.set_announcement_status(i, "skipped", ctx.now())
-        return f"已略過草稿 {', '.join(map(str, ids))}" if ids else "格式：/skip 草稿編號"
+        if not ids:
+            return "格式：/skip 草稿編號"
+        return (f"已略過草稿 {', '.join(map(str, ids))}。裡面的問題之後不會再為這個群組產生公告。\n"
+                "按錯的話，到後台「公告」頁按「改回草稿」。")
 
     if cmd == "/groups":
         rows = db.groups()

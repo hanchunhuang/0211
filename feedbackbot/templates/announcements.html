@@ -2,7 +2,7 @@
 {% block title %}公告｜回饋後台{% endblock %}
 {% block body %}
 <h1>公告</h1>
-{% set zh = {'draft': '草稿', 'sent': '已發送', 'skipped': '略過', 'failed': '發送失敗'} %}
+{% set zh = {'draft': '草稿', 'sent': '已發送', 'skipped': '已略過（不再提醒）', 'replaced': '已被新草稿取代', 'failed': '發送失敗'} %}
 {% for a in rows %}
 <div class="card" style="margin-bottom:12px">
   <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
@@ -11,8 +11,9 @@
     {% if a.status in ('draft', 'failed') %}
     <div style="display:flex;gap:6px">
       <form method="post" action="/admin/announcements/{{ a.id }}/approve" onsubmit="return confirm('確定推播到「{{ label(a.group_id) }}」群組？')"><button class="primary">發送到群組</button></form>
-      <form method="post" action="/admin/announcements/{{ a.id }}/skip"><button>略過</button></form>
-    </div>{% endif %}
+      <form method="post" action="/admin/announcements/{{ a.id }}/skip" onsubmit="return confirm('略過後，這則草稿裡的問題不會再為這個群組產生公告。確定？')"><button>略過</button></form>
+    </div>{% elif a.status == 'skipped' %}
+    <form method="post" action="/admin/announcements/{{ a.id }}/restore"><button>改回草稿</button></form>{% endif %}
   </div>
   <div class="msg" style="margin-top:8px">{{ a.text }}</div>
   {% if a.error %}<div class="sub" style="color:var(--bad)">{{ a.error }}</div>{% endif %}

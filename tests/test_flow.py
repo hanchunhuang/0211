@@ -767,3 +767,28 @@ def test_ignored_groups_get_no_announcement_and_messages_by_group(env):
     assert "只歸納" in page and "<select" not in page.split("<h1>原始訊息</h1>")[1]
     one = client.get(f"/admin/messages?group={GB}").text
     assert "匯出少了出貨日" in one and "訂單匯出沒有出貨日期" not in one
+
+
+def test_skipped_announcement_is_not_proposed_again(env):
+    bot, line, client = env
+    ts = int(datetime(2026, 11, 21, 9, 0, tzinfo=TZ).timestamp() * 1000)
+    post(client, {"type": "join", "timestamp": ts, "source": {"type": "group", "groupId": GA}})
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    iid = issue_by_title(bot, "匯出缺出貨日期")["id"]
+    pipeline.resolve_issue(bot.db, iid, "匯出加上出貨日期", "訂單 → 匯出", datetime(2026, 11, 22, tzinfo=TZ))
+    # 同一天重新產生：舊草稿被取代，不算略過
+    pipeline.prepare_announcements(bot.db, bot.llm, bot.s, datetime(2026, 11, 23, 9, 0, tzinfo=TZ))
+    ann = pipeline.prepare_announcements(bot.db, bot.llm, bot.s, datetime(2026, 11, 23, 9, 5, tzinfo=TZ))
+    assert len(ann.draft_ids) == 1
+    assert any(a["status"] == "replaced" for a in bot.db.announcements())
+    # 管理者略過 → 隔天不再產生
+    post(client, text_ev(None, ADMIN, f"/skip {ann.draft_ids[0]}"))
+    assert "不會再" in line.replies[-1]
+    assert pipeline.prepare_announcements(bot.db, bot.llm, bot.s, datetime(2026, 11, 24, 9, 0, tzinfo=TZ)).draft_ids == []
+    # 按錯可以改回草稿
+    bot.s.admin_web_password = "pw"
+    origin = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=origin)
+    client.post(f"/admin/announcements/{ann.draft_ids[0]}/restore", headers=origin)
+    assert bot.db.announcement(ann.draft_ids[0])["status"] == "draft"
