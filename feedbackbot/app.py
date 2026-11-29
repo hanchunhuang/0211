@@ -12,7 +12,7 @@ import threading
 
 import httpx
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -131,10 +131,12 @@ class Bot:
         ts = datetime.fromtimestamp(ev.get("timestamp", 0) / 1000, self.tz)
 
         if etype == "join" and chat_id:
-            name = self._group_name(chat_id) if src.get("groupId") else None
+            name = self._group_name(chat_id) if src.get("groupId") else "多人聊天室"
             self.db.upsert_group(chat_id, ts, name)
+            self.db.update_group_name(chat_id, name, ts)
             where = f"{self.s.public_base_url}/admin/groups/{chat_id}" if self.s.public_base_url else "後台「單位」頁"
-            self.notify_admins(f"🤖 已加入群組「{name or chat_id[-8:]}」，開始收集。\n請設定這個群組對應的中心名稱：{where}\n（在後台設定，群組裡不會出現任何訊息）")
+            self.notify_admins(f"🤖 已加入群組「{name or chat_id[-8:]}」，開始收集。\n"
+                               f"請設定這個群組對應的中心名稱與使用的系統：{where}\n（在後台設定，群組裡不會出現任何訊息）")
             return
         if etype == "leave" and chat_id:
             self.db.deactivate_group(chat_id, ts)
@@ -176,9 +178,7 @@ class Bot:
 
         if not chat_id:
             return
-        if not self.db.group(chat_id):
-            name = self._group_name(chat_id) if src.get("groupId") else None
-            self.db.upsert_group(chat_id, ts, name)
+        self._ensure_group(chat_id, src, ts)
 
         # ---- 群組內管理者指令（不收進回饋）----
         if is_admin and command:
@@ -231,6 +231,24 @@ class Bot:
             prof = {"name": "回饋收集機器人", "picture": None, "basic_id": None}
         self._profile = (time.time(), prof)
         return prof
+
+    def _ensure_group(self, chat_id: str, src: dict, ts: datetime) -> None:
+        """確保群組已登記、名稱正確：錯過「加入」通知、名稱沒抓到或改名，都在收到訊息時補上。"""
+        is_group = bool(src.get("groupId"))
+        g = self.db.group(chat_id)
+        if not g:
+            name = self._group_name(chat_id) if is_group else "多人聊天室"
+            self.db.upsert_group(chat_id, ts, name)
+            self.db.update_group_name(chat_id, name, ts)
+            where = f"{self.s.public_base_url}/admin/groups/{chat_id}" if self.s.public_base_url else "後台「單位」頁"
+            self.notify_admins(f"🤖 發現新群組「{name or chat_id[-8:]}」並開始收集（沒有收到加入通知，已自動補登記）。\n"
+                               f"請設定這個群組對應的中心名稱與系統：{where}")
+            return
+        if not g.get("active"):
+            self.db.upsert_group(chat_id, ts)          # 機器人顯然還在群組裡
+        checked = g.get("name_checked_at") or ""
+        if is_group and (not g.get("name") or checked < (ts - timedelta(days=1)).isoformat()):
+            self.db.update_group_name(chat_id, self._group_name(chat_id), ts)   # 每天最多查一次名稱
 
     def _group_name(self, chat_id: str) -> str | None:
         try:

@@ -232,24 +232,19 @@ def build_router(get_bot: Callable) -> APIRouter:
     @r.get("/messages", response_class=HTMLResponse)
     def messages(request: Request, group: str = "", q: str = "", page: int = 1):
         db = get_bot().db
-        feedback = db.all_feedback()
-        if not group and not q.strip():
-            # 預設：每個群組一張卡片，直接顯示最近的訊息
-            cards = []
-            for g in db.groups():
-                recent, total = db.messages_page(g["id"], "", 1, MESSAGES_PER_CARD)
-                _mark_used(recent, feedback)
-                cards.append({"g": g, "label": db.group_label(g["id"]), "msgs": recent, "total": total,
-                              "mode": db.group_mode(g)})
-            # 啟用中的群組在前，各自依最後訊息時間由新到舊
-            cards.sort(key=lambda c: c["g"].get("last_msg_at") or "", reverse=True)
-            cards.sort(key=lambda c: not c["g"].get("active"))
-            return render(request, "messages.html", cards=cards, msgs=None, group="", q="", page=1, pages=1, total=0,
-                          groups=db.groups(), label=db.group_label)
+        # 分頁標籤：所有群組（啟用中的在前，依最後訊息時間由新到舊），新加入的群組會自動出現
+        groups = sorted(db.groups(), key=lambda g: g.get("last_msg_at") or "", reverse=True)
+        groups.sort(key=lambda g: not g.get("active"))
+        tabs = [{"id": g["id"], "label": db.group_label(g["id"]), "count": g.get("msg_count") or 0,
+                 "active": g.get("active"), "mode": db.group_mode(g), "unset": not g.get("center_set")}
+                for g in groups]
+        if group and not db.group(group):
+            group = ""
         msgs, total = db.messages_page(group, q.strip(), page, PAGE_SIZE)
-        _mark_used(msgs, feedback)
-        return render(request, "messages.html", cards=None, msgs=msgs, group=group, q=q, page=page,
-                      pages=max(1, -(-total // PAGE_SIZE)), total=total, groups=db.groups(), label=db.group_label)
+        _mark_used(msgs, db.all_feedback())
+        return render(request, "messages.html", tabs=tabs, msgs=msgs, group=group, q=q, page=page,
+                      pages=max(1, -(-total // PAGE_SIZE)), total=total, label=db.group_label,
+                      current=next((t for t in tabs if t["id"] == group), None))
 
     @r.get("/images/{mid}")
     def image(mid: int):

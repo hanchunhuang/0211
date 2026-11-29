@@ -2,35 +2,54 @@
 {% block title %}原始訊息｜回饋後台{% endblock %}
 {% block body %}
 <h1>原始訊息</h1>
-<form class="filters" method="get">
-  <input type="search" name="q" value="{{ q }}" placeholder="搜尋所有群組的內容或發言者" style="min-width:260px">
+<nav class="tabs" aria-label="群組">
+  <a href="/admin/messages" class="tab {{ 'on' if not group }}">全部</a>
+  {% for t in tabs %}
+  <a href="/admin/messages?group={{ t.id }}" class="tab {{ 'on' if t.id == group }} {{ '' if t.active else 'off' }}"
+     title="{{ t.label }}">{{ t.label }} <span class="cnt">{{ t.count }}</span>{% if not t.active %} ·離開{% elif t.mode == 'off' %} ⏸{% elif t.unset %} <span class="dot" title="尚未設定中心名稱"></span>{% endif %}</a>
+  {% endfor %}
+</nav>
+
+<form class="filters" method="get" style="margin-top:12px">
+  <input type="hidden" name="group" value="{{ group }}">
+  <input type="search" name="q" value="{{ q }}" placeholder="{{ '在「' ~ current.label ~ '」中搜尋' if current else '搜尋所有群組的內容或發言者' }}" style="min-width:260px">
   <button>搜尋</button>
-  {% if group or q %}<a href="/admin/messages">← 回到各群組</a>{% endif %}
+  {% if q %}<a href="/admin/messages{{ '?group=' ~ group if group else '' }}">清除搜尋</a>{% endif %}
+  <span class="sub">共 {{ total }} 則</span>
+  {% if current %}<a href="/admin/groups/{{ current.id }}" style="margin-left:auto">群組設定 →</a>{% endif %}
 </form>
 
-{% if cards is not none %}
-  {% for c in cards %}
-  <div class="card" style="margin-bottom:14px">
-    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline">
-      <div><strong style="font-size:16px"><a href="/admin/groups/{{ c.g.id }}">{{ c.label }}</a></strong>
-        {% if not c.g.active %}<span class="pill">已離開</span>{% elif c.mode == 'off' %}<span class="pill">⏸ 不收集</span>{% elif c.mode == 'summary' %}<span class="pill">只歸納</span>{% endif %}
-        <span class="sub">共 {{ c.total }} 則{% if c.g.last_msg_at %}｜最後訊息 {{ c.g.last_msg_at | t }}{% endif %}</span></div>
-      {% if c.total > c.msgs | length %}<a href="/admin/messages?group={{ c.g.id }}">看全部 {{ c.total }} 則 →</a>{% endif %}
-    </div>
-    {% if c.msgs %}<div class="scroll" style="margin-top:6px"><table>
-      {% for m in c.msgs %}{% with show_group=False %}{% include "_msgrow.html" %}{% endwith %}{% endfor %}
-    </table></div>{% else %}<div class="empty">還沒有收集到訊息。</div>{% endif %}
-  </div>
-  {% else %}<div class="card empty">機器人還沒有加入任何群組。</div>{% endfor %}
-{% else %}
-  <h2>{% if group %}{{ label(group) }}{% else %}搜尋「{{ q }}」{% endif %}　<span class="sub">共 {{ total }} 則</span></h2>
-  <div class="card scroll">
-    {% if msgs %}<table>
-      <tr><th>時間</th>{% if not group %}<th>群組</th>{% endif %}<th>發言者</th><th>內容</th><th></th></tr>
-      {% for m in msgs %}{% with show_group=not group %}{% include "_msgrow.html" %}{% endwith %}{% endfor %}
-    </table>
-    <div class="pager">{% if page > 1 %}<a href="?group={{ group }}&q={{ q | urlencode }}&page={{ page - 1 }}">← 較新</a>{% endif %}<span class="sub">第 {{ page }}／{{ pages }} 頁</span>{% if page < pages %}<a href="?group={{ group }}&q={{ q | urlencode }}&page={{ page + 1 }}">較舊 →</a>{% endif %}</div>
-    {% else %}<div class="empty">沒有符合的訊息。</div>{% endif %}
-  </div>
+{% if current %}
+<p class="sub" style="margin-top:-6px">
+  {% if not current.active %}這個群組已移除機器人，只能查看過去的訊息。
+  {% elif current.mode == 'off' %}⏸ 這個群組設定為「不收集」，新訊息不會記錄。
+  {% elif current.mode == 'summary' %}這個群組設定為「只歸納不分析」，不產生修正公告。{% endif %}
+  {% if current.unset %}<span style="color:var(--warn)">尚未設定中心名稱，</span><a href="/admin/groups/{{ current.id }}">去設定</a>{% endif %}
+</p>
 {% endif %}
+
+<div class="card scroll">
+  {% if msgs %}<table>
+    <tr><th>時間</th>{% if not group %}<th>群組</th>{% endif %}<th>發言者</th><th>內容</th><th></th></tr>
+    {% for m in msgs %}{% with show_group=not group %}{% include "_msgrow.html" %}{% endwith %}{% endfor %}
+  </table>
+  <div class="pager">{% if page > 1 %}<a href="?group={{ group }}&q={{ q | urlencode }}&page={{ page - 1 }}">← 較新</a>{% endif %}<span class="sub">第 {{ page }}／{{ pages }} 頁</span>{% if page < pages %}<a href="?group={{ group }}&q={{ q | urlencode }}&page={{ page + 1 }}">較舊 →</a>{% endif %}</div>
+  {% elif tabs %}<div class="empty">{{ '沒有符合的訊息。' if q else '這個群組還沒有收集到訊息。' }}</div>
+  {% else %}<div class="empty">機器人還沒有加入任何群組。在 LINE 把機器人邀請進群組，這裡就會自動出現該群組的分頁。</div>{% endif %}
+</div>
+
+<style>
+.tabs { display: flex; flex-wrap: nowrap; gap: 2px; overflow-x: auto; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
+.tabs .tab { flex: none; padding: 8px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0;
+  color: var(--text-2); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.tabs .tab:hover { text-decoration: none; color: var(--text); background: var(--muted-soft); }
+.tabs .tab.on { color: var(--text); background: var(--surface); border-color: var(--border); margin-bottom: -1px; font-weight: 600; }
+.tabs .tab.off { opacity: .6; }
+.tabs .cnt { font-size: 12px; color: var(--text-3); font-weight: 400; }
+.tabs .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); vertical-align: middle; }
+</style>
+<script>
+// 選中的分頁捲到看得到的位置（群組多時）
+(function(){var t=document.querySelector('.tabs .tab.on');if(t&&t.scrollIntoView)t.scrollIntoView({block:'nearest',inline:'center'});})();
+</script>
 {% endblock %}

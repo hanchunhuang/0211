@@ -764,9 +764,10 @@ def test_ignored_groups_get_no_announcement_and_messages_by_group(env):
     client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
     page = client.get("/admin/messages").text
     assert "甲公司-系統群" in page and "乙公司-系統群" in page and "訂單匯出沒有出貨日期" in page
-    assert "只歸納" in page and "<select" not in page.split("<h1>原始訊息</h1>")[1]
+    assert 'class="tabs"' in page and "<select" not in page.split("<h1>原始訊息</h1>")[1]
     one = client.get(f"/admin/messages?group={GB}").text
     assert "匯出少了出貨日" in one and "訂單匯出沒有出貨日期" not in one
+    assert "只歸納不分析" in client.get(f"/admin/messages?group={GA}").text
 
 
 def test_skipped_announcement_is_not_proposed_again(env):
@@ -792,3 +793,31 @@ def test_skipped_announcement_is_not_proposed_again(env):
     client.post("/admin/login", data={"password": "pw"}, headers=origin)
     client.post(f"/admin/announcements/{ann.draft_ids[0]}/restore", headers=origin)
     assert bot.db.announcement(ann.draft_ids[0])["status"] == "draft"
+
+
+def test_new_group_without_join_event_is_registered_everywhere(env):
+    """錯過「加入」通知的群組：一收到訊息就自動登記，並出現在各功能；群組名稱缺少或改名會自動更新。"""
+    bot, line, client = env
+    names = {GA: None}
+    line.group_name = lambda gid: names.get(gid)
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"))          # 沒有 join 事件
+    g = bot.db.group(GA)
+    assert g and g["active"] and any("自動補登記" in t for _, t in line.pushes)
+    assert bot.db.count_messages(group_id=GA) == 1
+    # 之前沒抓到名稱 → 下一則訊息補上
+    names[GA] = "新群組A"
+    post(client, text_ev(GA, "U1", "還有一個問題"))
+    assert bot.db.group(GA)["name"] == "新群組A" and bot.db.group_label(GA) == "新群組A"
+    # 在 LINE 改名（一天後）→ 自動更新（尚未設定中心名稱時，中心名稱也跟著改）
+    names[GA] = "新群組A（改名）"
+    post(client, text_ev(GA, "U1", "第三則", ts=datetime(2026, 11, 23, 10, 0, tzinfo=TZ)))
+    assert bot.db.group_label(GA) == "新群組A（改名）"
+    bot.db.set_group_company(GA, "甲中心")
+    names[GA] = "又改名"
+    post(client, text_ev(GA, "U1", "第四則", ts=datetime(2026, 11, 25, 10, 0, tzinfo=TZ)))
+    assert bot.db.group(GA)["name"] == "又改名" and bot.db.group_label(GA) == "甲中心"   # 已設定的中心名稱不動
+
+    bot.s.admin_web_password = "pw"
+    client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
+    for url in ("/admin/messages", "/admin/units", "/admin", "/admin/issues", "/admin/unit-report"):
+        assert "甲中心" in client.get(url).text, url

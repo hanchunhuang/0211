@@ -39,6 +39,18 @@ class DB:
             self.s.set("groups", group_id, {"id": group_id, "name": name, "company": name, "active": True,
                                             "joined_at": now.isoformat(), "msg_count": 0, "last_msg_at": None})
 
+    def update_group_name(self, group_id: str, name: str | None, now: datetime) -> None:
+        """更新 LINE 群組名稱；還沒設定中心名稱的，中心名稱也跟著更新。"""
+        g = self.group(group_id)
+        if not g:
+            return
+        fields: dict[str, Any] = {"name_checked_at": now.isoformat()}
+        if name and name != g.get("name"):
+            fields["name"] = name
+            if not g.get("center_set"):
+                fields["company"] = name
+        self.s.update("groups", group_id, fields)
+
     def group(self, group_id: str) -> dict | None:
         return self.s.get("groups", group_id)
 
