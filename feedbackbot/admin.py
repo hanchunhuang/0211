@@ -673,6 +673,10 @@ def issue_list(data: Snapshot, db, status: str, kind: str, scope: str, group: st
                          last_at=max(((f.get("asked_at") or f["digest_date"]) for f in fb), default="")))
     for r in rows:
         r["last_date"] = r["last_at"][:16].replace("T", " ") if len(r["last_at"]) > 10 else r["last_at"]
+        # 狀態調整時間；舊資料沒有記錄時，用完成時間或建立時間推估
+        r["status_at"] = (r.get("status_changed_at")
+                          or (r.get("resolved_at") if r["status"] in ("resolved", "wontfix") else None)
+                          or r.get("created_at") or "")
     # 最近回報的排在最前面（同時間時，新的問題在前）
     rows.sort(key=lambda i: (i["last_at"] or i.get("created_at") or "", i["id"]), reverse=True)
     return rows

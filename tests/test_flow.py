@@ -929,3 +929,17 @@ def test_issues_sorted_by_latest_report(env):
     pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 22, 23, 30, tzinfo=TZ))
     page = client.get("/admin/issues").text
     assert page.index("低庫存提醒") < page.index("匯出缺出貨日期")
+
+
+def test_issue_list_shows_status_change_time(env):
+    bot, line, client = env
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    iid = issue_by_title(bot, "匯出缺出貨日期")["id"]
+    bot.db.update_issue(iid, datetime(2026, 11, 22, 9, 15, tzinfo=TZ), status="in_progress")
+    bot.db.update_issue(iid, datetime(2026, 11, 23, 9, 0, tzinfo=TZ), assignee="Becca")     # 不是狀態改變
+    assert bot.db.issue(iid)["status_changed_at"].startswith("2026-11-22T09:15")
+    bot.s.admin_web_password = "pw"
+    client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
+    page = client.get("/admin/issues").text
+    assert "狀態調整" in page and "2026-11-22 09:15" in page

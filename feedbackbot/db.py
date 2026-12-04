@@ -201,7 +201,7 @@ class DB:
             "id": iid, "system_id": system_id, "title": title, "kind": kind, "summary": summary, "module": module,
             "status": "open",
             "priority": None, "analysis": None, "resolution_note": None, "resolution_location": None,
-            "resolved_at": None, "fix_commits": None, "auto_resolved": 0,
+            "resolved_at": None, "fix_commits": None, "auto_resolved": 0, "status_changed_at": now.isoformat(),
             "created_at": now.isoformat(), "updated_at": now.isoformat(),
         })
         return iid
@@ -212,6 +212,10 @@ class DB:
         if "analysis" in fields and not isinstance(fields["analysis"], (str, type(None))):
             fields["analysis"] = json.dumps(fields["analysis"], ensure_ascii=False)
         fields["updated_at"] = now.isoformat()
+        if "status" in fields:
+            cur = self.issue(issue_id)
+            if cur and cur.get("status") != fields["status"]:
+                fields["status_changed_at"] = now.isoformat()   # 狀態改變的時間（列表顯示用）
         self.s.update("issues", int(issue_id), fields)
 
     def issues_resolved_since(self, since_iso: str) -> list[dict]:
