@@ -670,8 +670,11 @@ def issue_list(data: Snapshot, db, status: str, kind: str, scope: str, group: st
             continue
         fb = [f for f in data.feedback if f.get("issue_id") == i["id"]]
         rows.append(dict(i, n_feedback=len(fb), n_groups=len(gids), groups=[db.group_label(g) for g in gids],
-                         last_date=max((f["digest_date"] for f in fb), default=None)))
-    rows.sort(key=lambda i: (i.get("priority") or "P9", -i["n_groups"], -i["id"]))
+                         last_at=max(((f.get("asked_at") or f["digest_date"]) for f in fb), default="")))
+    for r in rows:
+        r["last_date"] = r["last_at"][:16].replace("T", " ") if len(r["last_at"]) > 10 else r["last_at"]
+    # 最近回報的排在最前面（同時間時，新的問題在前）
+    rows.sort(key=lambda i: (i["last_at"] or i.get("created_at") or "", i["id"]), reverse=True)
     return rows
 
 

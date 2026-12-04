@@ -912,3 +912,20 @@ def test_update_report_from_dev_team(env):
     post(client, text_ev(None, ADMIN, md2))
     assert "已套用系統更新報告" in line.replies[-1] and bot.db.issue(stock["id"])["status"] == "resolved"
     assert bot.db.get_kv(f"last_update_commit:{sid}") == "fff2222"
+
+
+def test_issues_sorted_by_latest_report(env):
+    bot, line, client = env
+    post(client, text_ev(GA, "U3", "可以加庫存提醒嗎", ts=datetime(2026, 11, 20, 9, 0, tzinfo=TZ)),
+         text_ev(GA, "U1", "訂單匯出沒有出貨日期", ts=datetime(2026, 11, 21, 15, 30, tzinfo=TZ)))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    bot.s.admin_web_password = "pw"
+    client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
+    page = client.get("/admin/issues").text
+    assert page.index("匯出缺出貨日期") < page.index("低庫存提醒")      # 11/21 比 11/20 新，排前面
+    assert "2026-11-21 15:30" in page
+    # 庫存提醒又有人回報 → 跑到最前面
+    post(client, text_ev(GB, "U2", "庫存提醒什麼時候會有", ts=datetime(2026, 11, 22, 8, 0, tzinfo=TZ)))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 22, 23, 30, tzinfo=TZ))
+    page = client.get("/admin/issues").text
+    assert page.index("低庫存提醒") < page.index("匯出缺出貨日期")
