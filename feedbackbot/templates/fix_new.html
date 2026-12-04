@@ -1,8 +1,44 @@
 {% extends "base.html" %}
-{% block title %}回報修改｜回饋後台{% endblock %}
+{% block title %}上傳修改回報／系統更新報告｜回饋後台{% endblock %}
 {% block body %}
-<h1>回報修改</h1>
-<p class="sub">處理完問題後，把「修改回報」Markdown 貼在下面（或選擇 .md 檔）。David 會把問題標記完成，並記入該系統的修改紀錄。</p>
+<h1>上傳修改回報／系統更新報告</h1>
+<p class="sub">把 Markdown 貼在下面（或選擇 .md 檔），David 會自動判斷是哪一種：</p>
+<ul class="sub" style="margin-top:-6px">
+  <li><strong># 修改回報</strong>：你處理完某幾個問題後的回報（問題頁的「問題說明」附有範本）。</li>
+  <li><strong># 系統更新報告</strong>：開發團隊改了程式後，由 Claude Code 依 git 紀錄整理的報告（到「系統」頁複製給 Claude Code 的指令）。</li>
+</ul>
+
+{% if upd %}
+<div class="card" style="margin-bottom:16px">
+  {% if upd.ok %}
+    <strong>✅ 系統更新報告：{{ sysname(upd.system_id) }}，共 {{ upd.items | length }} 項變更</strong>
+  {% else %}
+    <strong style="color:var(--bad)">⚠️ 還不能套用，請修正：</strong>
+    <ul>{% for e in upd.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if upd.warnings %}<ul class="sub">{% for w in upd.warnings %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}
+  {% if upd.items %}<div class="scroll"><table style="margin-top:6px">
+    <tr><th>#</th><th>變更</th><th>類型</th><th>說明</th><th>位置</th><th>相關問題</th></tr>
+    {% for it in upd.items %}<tr><td>{{ loop.index }}</td><td class="title-col"><strong>{{ it.title }}</strong></td><td class="nowrap">{{ it.kind }}</td>
+      <td class="msg">{{ it.desc }}</td><td class="sub">{{ it.where }}</td>
+      <td class="nowrap">{% for x in it.issues %}<a href="/admin/issues/{{ x }}">#{{ x }}</a> {% endfor %}</td></tr>{% endfor %}
+  </table></div>{% endif %}
+  {% if upd.ok %}
+  <form method="post" action="/admin/updates/apply" style="margin-top:12px">
+    <input type="hidden" name="md" value="{{ md }}">
+    {% if upd.issues %}
+    <p style="margin:0 0 6px"><strong>這次會標記為「已完成」的問題</strong>（取消勾選就不會標記）：</p>
+    {% for x in upd.issues %}
+    <label style="display:block;margin:4px 0"><input type="checkbox" name="resolve" value="{{ x.id }}" {{ '' if x.closed else 'checked' }}>
+      <a href="/admin/issues/{{ x.id }}">#{{ x.id }} {{ x.title }}</a> <span class="sub">（目前：{{ x.status }}）</span>
+      <div class="sub" style="margin-left:22px">怎麼改的：{{ x.how }}{% if x.where %}｜在哪裡：{{ x.where }}{% endif %}</div></label>
+    {% endfor %}
+    {% else %}<p class="sub">這份報告沒有提到未解決的問題，只會記入系統修改紀錄。</p>{% endif %}
+    <button class="primary">確認套用</button> <span class="sub">變更會記入「{{ sysname(upd.system_id) }}」的修改紀錄，並記下同步到哪個 commit</span>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
 
 {% if check %}
 <div class="card" style="margin-bottom:16px">

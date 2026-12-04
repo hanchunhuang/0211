@@ -843,3 +843,72 @@ def test_message_tabs_by_center_and_nav_order(env):
     order = [x for x in ("總覽", "單位報表", "問題", "原始訊息", "系統", "公告", ">單位<") if x in nav]
     assert order == ["總覽", "單位報表", "問題", "原始訊息", "系統", "公告", ">單位<"]
     assert nav.index("單位報表") < nav.index(">單位<") and "報告<" not in nav
+
+
+def test_update_report_from_dev_team(env):
+    """開發團隊修改後：David 產生給 Claude Code 的指令 → 上傳系統更新報告 → 預覽、勾選 → 標記完成並記錄同步到的 commit。"""
+    bot, line, client = env
+    bot.s.code_analysis = False
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"), text_ev(GA, "U3", "可以加庫存提醒嗎"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    export, stock = issue_by_title(bot, "匯出缺出貨日期"), issue_by_title(bot, "低庫存提醒")
+    sid = export["system_id"]
+    prompt = pipeline.update_prompt(bot.db, bot.systems, sid, datetime(2026, 12, 4, tzinfo=TZ))
+    assert "最近 30 天" in prompt and f"#{export['id']} 匯出缺出貨日期" in prompt and "# 系統更新報告" in prompt
+
+    md = f"""# 系統更新報告
+- 系統：{sid}
+- 期間：2026-11-28 ~ 2026-12-04
+- commit 範圍：abc1234..def5678
+- 整理者：Becca
+
+## 變更項目
+
+### 1. 匯出 Excel 新增出貨日期欄位
+- 類型：修正
+- 說明：匯出 Excel 多了「出貨日期」欄位
+- 位置：訂單管理 → 匯出 Excel
+- 相關問題：#{export['id']}
+- commit：abc1234
+
+### 2. 庫存提醒（部分完成）
+- 類型：新功能
+- 說明：先做了庫存提醒的設定畫面
+- 位置：庫存 → 提醒設定
+- 相關問題：#{stock['id']}
+- commit：bcd2345
+
+### 3. 排班頁載入加速
+- 類型：內部
+- 說明：排班頁開啟變快
+- commit：def5678
+"""
+    bot.s.admin_web_password = "pw"
+    origin = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=origin)
+    r = client.post("/admin/fixes/check", data={"md": md}, headers=origin)
+    assert "共 3 項變更" in r.text and "這次會標記為「已完成」的問題" in r.text
+    # 只勾選 #export（庫存提醒只做了一部分，不勾）
+    r = client.post("/admin/updates/apply", data={"md": md, "resolve": [str(export["id"])]}, headers=origin,
+                    follow_redirects=False)
+    assert r.status_code == 303 and f"/admin/systems/{sid}" in r.headers["location"]
+    assert bot.db.issue(export["id"])["status"] == "resolved"
+    assert bot.db.issue(export["id"])["resolution_location"] == "訂單管理 → 匯出 Excel"
+    assert bot.db.issue(stock["id"])["status"] != "resolved"
+    assert bot.db.get_kv(f"last_update_commit:{sid}") == "def5678"
+    ch = bot.db.changes(sid)[0]
+    assert "3 項變更" in ch["title"] and ch["issue_ids"] == [export["id"]] and "排班頁載入加速" in ch["md"]
+    # 下次的指令從上次同步的 commit 之後開始
+    prompt2 = pipeline.update_prompt(bot.db, bot.systems, sid, datetime(2026, 12, 10, tzinfo=TZ))
+    assert "git log def5678..HEAD" in prompt2 and f"#{export['id']}" not in prompt2.split("目前未解決的問題：")[1]
+    page = client.get(f"/admin/systems/{sid}").text
+    assert "def5678" in page and "複製給 Claude Code 的指令" in page
+    # 錯誤：沒有系統、沒有說明
+    bad = "# 系統更新報告\n- 系統：不存在\n\n## 變更項目\n\n### 1. 某變更\n- 類型：修正\n"
+    r = client.post("/admin/fixes/check", data={"md": bad}, headers=origin)
+    assert "看不懂系統" in r.text and "沒有寫「說明」" in r.text
+    # LINE 直接貼
+    md2 = md.replace("abc1234..def5678", "eee1111..fff2222").replace("相關問題：#" + str(export["id"]), "相關問題：")
+    post(client, text_ev(None, ADMIN, md2))
+    assert "已套用系統更新報告" in line.replies[-1] and bot.db.issue(stock["id"])["status"] == "resolved"
+    assert bot.db.get_kv(f"last_update_commit:{sid}") == "fff2222"

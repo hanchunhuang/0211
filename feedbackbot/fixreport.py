@@ -156,3 +156,106 @@ def template(issues: list[dict], system_id: str, system_name: str, today: str) -
                   "- 在哪裡：（客戶在系統哪裡看得到，例如：訂單管理 → 匯出 Excel）", ""]
     lines += ["## 技術說明", "- 修改檔案：", "- 改動內容：", "", "## 注意事項", "- "]
     return "\n".join(lines)
+
+
+# ====================================================================== 系統更新報告
+# 開發團隊改了程式後，由 Claude Code 依 git 紀錄整理成這份報告，上傳給 David：
+#
+#     # 系統更新報告
+#     - 系統：daycare
+#     - 期間：2026-11-28 ~ 2026-12-04
+#     - commit 範圍：abc1234..def5678
+#     - 整理者：Eva
+#
+#     ## 變更項目
+#
+#     ### 1. 匯出 Excel 新增出貨日期欄位
+#     - 類型：修正
+#     - 說明：匯出 Excel 多了「出貨日期」欄位
+#     - 位置：訂單管理 → 匯出 Excel
+#     - 相關問題：#12
+#     - commit：abc1234, bcd2345
+#     - 技術說明：app/Exports/OrderExport.php 加欄位
+
+UPDATE_HEADER = "# 系統更新報告"
+_ITEM_KEYS = {"類型": "kind", "說明": "desc", "位置": "where", "在哪裡": "where", "相關問題": "issues",
+              "commit": "commits", "Commit": "commits", "技術說明": "tech", "修改檔案": "tech"}
+
+
+@dataclass
+class ParsedUpdate:
+    system: str = ""
+    period: str = ""
+    commit_range: str = ""
+    author: str = ""
+    items: list[dict] = field(default_factory=list)   # {"title","kind","desc","where","issues","commits","tech"}
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def last_commit(self) -> str:
+        """commit 範圍的最後一個（下次從這裡之後開始整理）。"""
+        m = re.findall(r"[0-9a-fA-F]{6,40}", self.commit_range.split("..")[-1])
+        return m[-1] if m else ""
+
+
+def is_update_report(text: str) -> bool:
+    return (text or "").lstrip().startswith(UPDATE_HEADER)
+
+
+def parse_update(text: str) -> ParsedUpdate:
+    rep = ParsedUpdate()
+    if not is_update_report(text):
+        rep.errors.append(f"第一行要是「{UPDATE_HEADER}」")
+        return rep
+    item: dict | None = None
+    last_key: str | None = None
+    for raw in text.splitlines()[1:]:
+        line = raw.rstrip()
+        h = re.match(r"^#{2,4}\s+(.*)$", line)
+        if h:
+            heading = h.group(1).strip()
+            if heading.startswith("變更項目"):
+                item, last_key = None, None
+                continue
+            m = re.match(r"^(\d+)[.、)）]\s*(.+)$", heading)
+            if m or line.startswith("###"):
+                item = {"title": (m.group(2) if m else heading).strip(), "kind": "", "desc": "", "where": "",
+                        "issues": [], "commits": [], "tech": ""}
+                rep.items.append(item)
+                last_key = None
+            continue
+        kv = _key_value(line)
+        if item is None:
+            if kv:
+                k, v = kv
+                if k == "系統":
+                    rep.system = v
+                elif k == "期間":
+                    rep.period = v
+                elif k.lower().startswith("commit") or k in ("版本", "commit 範圍"):
+                    rep.commit_range = v
+                elif k in ("整理者", "修改者"):
+                    rep.author = v
+            continue
+        if kv and kv[0] in _ITEM_KEYS:
+            key, v = _ITEM_KEYS[kv[0]], kv[1]
+            if key == "issues":
+                item["issues"] += [int(x) for x in re.findall(r"#?(\d+)", v) if int(x) not in item["issues"]]
+            elif key == "commits":
+                item["commits"] += [x for x in re.split(r"[,\s，、]+", v) if x]
+            else:
+                item[key] = v
+            last_key = key if key in ("desc", "tech", "where") else None
+        elif last_key and line.strip():
+            item[last_key] = (item[last_key] + "\n" + re.sub(r"^\s*[-*]\s*", "", line).strip()).strip()
+    placeholder = re.compile(r"^（[^）]*）$")
+    for it in rep.items:
+        for k in ("kind", "desc", "where", "tech"):
+            if placeholder.match(it[k]):
+                it[k] = ""
+    if not rep.items:
+        rep.errors.append("沒有找到任何變更項目（「### 1. 標題」）")
+    for n, it in enumerate(rep.items, 1):
+        if not it["desc"]:
+            rep.errors.append(f"第 {n} 項「{it['title']}」沒有寫「說明」")
+    return rep

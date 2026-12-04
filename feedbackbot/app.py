@@ -153,7 +153,16 @@ class Bot:
 
         # ---- 1 對 1 私訊：只處理管理者指令 ----
         if src.get("type") == "user":
-            if is_admin and fixreport.is_report(text):
+            if is_admin and fixreport.is_update_report(text):
+                res = pipeline.apply_update_report(self.db, self.systems, text, self.now(), "LINE")
+                if res.ok:
+                    msg = (f"✅ 已套用系統更新報告（{self.systems.name(res.system_id)}，{len(res.items)} 項變更）\n"
+                           + ("標記完成：" + "、".join(f"#{i}" for i in res.resolved) if res.resolved else "沒有對應到未解決的問題")
+                           + "\n已記入系統修改紀錄。")
+                else:
+                    msg = "⚠️ 系統更新報告還不能套用：\n" + "\n".join(f"• {e}" for e in res.errors)
+                self.line.reply(reply_token, msg)
+            elif is_admin and fixreport.is_report(text):
                 res = pipeline.apply_fix_report(self.db, self.systems, text, self.now(), "LINE")
                 if res.ok:
                     msg = (f"✅ 已套用修改回報（{self.systems.name(res.system_id)}）\n"

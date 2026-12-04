@@ -358,12 +358,28 @@ def build_router(get_bot: Callable) -> APIRouter:
         sid = picked[0].get("system_id") if picked else ""
         tpl = fixreport.template(picked, sid or "系統代號", bot.systems.name(sid) if sid else "系統名稱",
                                  bot.now().strftime("%Y-%m-%d"))
-        return render(request, "fix_new.html", md=tpl if picked else "", blank=tpl, check=None)
+        return render(request, "fix_new.html", md=tpl if picked else "", blank=tpl, check=None, upd=None)
 
     @r.post("/fixes/check", response_class=HTMLResponse)
     def fix_check(request: Request, md: str = Form(...)):
         bot = get_bot()
-        return render(request, "fix_new.html", md=md, blank="", check=pipeline.check_fix_report(bot.db, bot.systems, md))
+        if fixreport.is_update_report(md):
+            return render(request, "fix_new.html", md=md, blank="", check=None,
+                          upd=pipeline.check_update_report(bot.db, bot.systems, md))
+        return render(request, "fix_new.html", md=md, blank="", upd=None,
+                      check=pipeline.check_fix_report(bot.db, bot.systems, md))
+
+    @r.post("/updates/apply")
+    async def update_apply(request: Request):
+        bot = get_bot()
+        form = await request.form()
+        md = str(form.get("md") or "")
+        ids = [int(x) for x in form.getlist("resolve") if str(x).isdigit()]
+        res = pipeline.apply_update_report(bot.db, bot.systems, md, bot.now(),
+                                           unquote(request.cookies.get("fbot_author", "")), resolve_ids=ids)
+        if not res.ok:
+            raise HTTPException(400, "；".join(res.errors))
+        return back(f"/admin/systems/{res.system_id}?applied={res.change_id}")
 
     @r.post("/fixes/apply")
     def fix_apply(request: Request, md: str = Form(...), author: str = Form("")):
@@ -395,6 +411,9 @@ def build_router(get_bot: Callable) -> APIRouter:
         db = bot.db
         open_issues = [i for i in db.open_issues() if (i.get("system_id") or "unknown") == sid]
         return render(request, "system.html", sid=sid, name=bot.systems.name(sid), changes=db.changes(sid),
+                      update_prompt=pipeline.update_prompt(db, bot.systems, sid, bot.now()),
+                      last_commit=db.get_kv(f"last_update_commit:{sid}") or "",
+                      last_update_at=db.get_kv(f"last_update_at:{sid}") or "",
                       open_issues=open_issues, applied=applied, summary=db.get_kv(f"system_summary:{sid}") or "",
                       summary_at=db.get_kv(f"system_summary_at:{sid}") or "",
                       pending=db.get_kv(f"system_summary_pending:{sid}") == "1")

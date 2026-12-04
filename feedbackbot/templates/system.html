@@ -3,9 +3,24 @@
 {% block body %}
 <p class="sub"><a href="/admin/systems">系統</a> ／ {{ sid }}</p>
 <h1>{{ name }}</h1>
-{% if applied %}<div class="card" style="margin-bottom:12px;border-color:var(--good)">✅ 修改回報已套用，問題已標記完成並記入下方的修改紀錄。</div>{% endif %}
-<p><a href="/admin/fixes/new">＋ 回報修改</a>　<a href="/admin/systems/{{ sid }}/changelog.md">⬇ 下載完整修改紀錄（.md）</a>
+{% if applied %}<div class="card" style="margin-bottom:12px;border-color:var(--good)">✅ 報告已套用：勾選的問題已標記完成，內容已記入下方的修改紀錄。</div>{% endif %}
+<p><a href="/admin/fixes/new">＋ 上傳修改回報／更新報告</a>　<a href="/admin/systems/{{ sid }}/changelog.md">⬇ 下載完整修改紀錄（.md）</a>
   　<a href="/admin/issues?system={{ sid }}">這個系統的問題</a></p>
+
+<div class="card" style="margin-bottom:16px">
+  <strong>同步開發團隊的修改</strong>
+  <p class="sub" style="margin:4px 0 8px">
+    {% if last_commit %}上次同步到 commit <code>{{ last_commit }}</code>（{{ last_update_at | t }}）。{% else %}還沒有同步過，第一次會整理最近 30 天的修改。{% endif %}
+    步驟：① 在你電腦上這個系統的資料夾執行 <code>claude</code>　② 貼上下面的指令　③ 把產生的 <code>update-report-日期.md</code> 上傳到 <a href="/admin/fixes/new">上傳報告</a>
+  </p>
+  <details><summary>給 Claude Code 的指令</summary>
+    <textarea id="upprompt" readonly style="min-height:240px;margin-top:8px;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace">{{ update_prompt }}</textarea>
+  </details>
+  <p style="margin-bottom:0"><button class="primary" type="button" onclick="(function(b){var t=document.getElementById('upprompt');
+    (navigator.clipboard ? navigator.clipboard.writeText(t.value) : Promise.reject()).then(function(){b.textContent='已複製 ✓'},
+    function(){t.select();document.execCommand('copy');b.textContent='已複製 ✓'});})(this)">複製給 Claude Code 的指令</button>
+    <a href="/admin/fixes/new" style="margin-left:10px">上傳報告 →</a></p>
+</div>
 
 <div class="grid2">
   <div>

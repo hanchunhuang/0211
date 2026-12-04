@@ -553,6 +553,133 @@ def apply_fix_report(db: DB, systems: Systems, md: str, now: datetime, author: s
     return res
 
 
+@dataclass
+class UpdateCheck:
+    ok: bool
+    system_id: str = ""
+    items: list[dict] = field(default_factory=list)
+    issues: list[dict] = field(default_factory=list)     # 會被標記完成的問題 {"id","title","how","where","status","items"}
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    change_id: int | None = None
+    resolved: list[int] = field(default_factory=list)
+
+
+def check_update_report(db: DB, systems: Systems, md: str) -> UpdateCheck:
+    """解析系統更新報告：列出變更項目，以及這次會被標記完成的問題（不寫入）。"""
+    rep = fixreport.parse_update(md)
+    res = UpdateCheck(ok=False, items=rep.items, errors=list(rep.errors))
+    res.system_id = _match_system(systems, rep.system)
+    if not res.system_id:
+        res.errors.append(f"看不懂系統「{rep.system}」，請在「- 系統：」填系統代號（例如 {', '.join(systems.ids()[:3])}）")
+    per_issue: dict[int, dict] = {}
+    for n, it in enumerate(rep.items, 1):
+        for iid in it["issues"]:
+            i = db.issue(iid)
+            if not i:
+                res.warnings.append(f"第 {n} 項提到 #{iid}，但找不到這個問題，略過")
+                continue
+            if i["status"] == "merged":
+                iid, i = i.get("merged_into"), db.issue(i.get("merged_into"))
+                if not i:
+                    continue
+            x = per_issue.setdefault(iid, {"id": iid, "title": i["title"], "how": [], "where": [], "items": [],
+                                           "status": STATUS_ZH.get(i["status"], i["status"]),
+                                           "closed": i["status"] in ("resolved", "wontfix")})
+            x["how"].append(it["desc"])
+            if it["where"]:
+                x["where"].append(it["where"])
+            x["items"].append(n)
+            if res.system_id and i.get("system_id") not in (res.system_id, UNKNOWN, None):
+                res.warnings.append(f"#{iid} 原本歸在「{systems.name(i.get('system_id'))}」，會改成「{systems.name(res.system_id)}」")
+    for x in per_issue.values():
+        x["how"] = "；".join(dict.fromkeys(x["how"]))
+        x["where"] = "；".join(dict.fromkeys(x["where"]))
+        if x["closed"]:
+            res.warnings.append(f"#{x['id']} 原本已經是「{x['status']}」，預設不勾選；勾選的話會用這份報告更新說明")
+    res.issues = sorted(per_issue.values(), key=lambda x: x["id"])
+    res.ok = not res.errors
+    res.parsed = rep  # type: ignore[attr-defined]
+    return res
+
+
+def apply_update_report(db: DB, systems: Systems, md: str, now: datetime, author: str = "",
+                        resolve_ids: list[int] | None = None) -> UpdateCheck:
+    """套用系統更新報告：記入修改紀錄、標記勾選的問題完成、記下同步到哪個 commit。
+    resolve_ids=None 表示報告裡提到、而且還沒結案的問題全部標記完成。"""
+    res = check_update_report(db, systems, md)
+    if not res.ok:
+        return res
+    rep = res.parsed  # type: ignore[attr-defined]
+    chosen = {x["id"] for x in res.issues if not x["closed"]} if resolve_ids is None else set(resolve_ids)
+    for x in res.issues:
+        if x["id"] not in chosen:
+            continue
+        if (db.issue(x["id"]).get("system_id") or UNKNOWN) != res.system_id:
+            db.update_issue(x["id"], now, system_id=res.system_id)
+        commits = [c for n in x["items"] for c in rep.items[n - 1]["commits"]]
+        resolve_issue(db, x["id"], x["how"], x["where"], now, commits=commits)
+        res.resolved.append(x["id"])
+    title = f"系統更新報告 {rep.period or now.strftime('%Y-%m-%d')}（{len(rep.items)} 項變更）"
+    res.change_id = db.add_change({
+        "system_id": res.system_id, "issue_ids": res.resolved, "title": title, "kind": "update",
+        "date": now.strftime("%Y-%m-%d"), "author": rep.author or author,
+        "commits": [c for it in rep.items for c in it["commits"]], "md": md.strip(),
+    }, now)
+    if rep.last_commit:
+        db.set_kv(f"last_update_commit:{res.system_id}", rep.last_commit)
+    db.set_kv(f"last_update_at:{res.system_id}", now.isoformat())
+    return res
+
+
+def update_prompt(db: DB, systems: Systems, system_id: str, now: datetime) -> str:
+    """給 Claude Code 的指令：整理開發團隊的修改，產生系統更新報告。"""
+    last = db.get_kv(f"last_update_commit:{system_id}")
+    open_issues = [i for i in db.open_issues() if (i.get("system_id") or UNKNOWN) == system_id]
+    today = now.strftime("%Y-%m-%d")
+    rng = f"commit {last} 之後（git log {last}..HEAD）" if last else "最近 30 天（git log --since=30.days）"
+    lines = [
+        f"請幫我整理這個專案（{systems.name(system_id)}）{rng}的所有修改，寫成「系統更新報告」，",
+        f"存成檔案 update-report-{today}.md，放在專案根目錄（不要 commit 這個檔案）。",
+        "",
+        "要求：",
+        "1. 先執行 git pull 取得最新程式碼，再看 git log 與 diff。",
+        "2. 把相關的 commit 合併成有意義的「變更項目」，不必一個 commit 一項；純格式調整、測試可以合併成一項「內部」。",
+        "3. 「說明」用使用者（各單位的行政、照服員等）看得懂的話寫；「位置」寫使用者在系統哪裡看得到（例如：訂單管理 → 匯出 Excel）。",
+        "4. 「類型」填：新功能／修正／調整／內部。",
+        "5. 如果某項修改解決了下面「目前未解決的問題」中的問題，在「相關問題」填編號；commit 訊息有 #編號 的也一起填。不確定就不要填。",
+        "6. 「commit 範圍」填這次整理的第一個與最後一個 commit（例如 abc1234..def5678）。",
+        "",
+        "目前未解決的問題：",
+    ]
+    lines += [f"- #{i['id']} {i['title']}：{(i.get('summary') or '')[:80]}" for i in open_issues] or ["（沒有）"]
+    lines += [
+        "",
+        "報告格式（照這個格式，標題和欄位名稱不要改）：",
+        "",
+        "```markdown",
+        fixreport.UPDATE_HEADER,
+        f"- 系統：{system_id}",
+        "- 期間：開始日期 ~ 結束日期",
+        "- commit 範圍：第一個commit..最後一個commit",
+        "- 整理者：",
+        "",
+        "## 變更項目",
+        "",
+        "### 1. 變更標題",
+        "- 類型：新功能／修正／調整／內部",
+        "- 說明：（使用者看得懂的說明）",
+        "- 位置：（使用者在系統哪裡看得到）",
+        "- 相關問題：#編號（沒有就留空）",
+        "- commit：abc1234, def5678",
+        "- 技術說明：（修改了哪些檔案、做了什麼，給工程師參考）",
+        "",
+        "### 2. ……",
+        "```",
+    ]
+    return "\n".join(lines)
+
+
 def record_resolution(db: DB, issue_id: int, now: datetime, author: str = "") -> None:
     """手動標記完成（後台表單、/resolve）也記入系統修改紀錄。"""
     i = db.issue(issue_id)
