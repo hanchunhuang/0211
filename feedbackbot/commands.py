@@ -10,25 +10,30 @@ from .db import DB
 from .pipeline import KIND_ZH, STATUS_ZH, reopen_issue, resolve_issue, send_announcements
 
 HELP = """🛠 管理指令
-/today　立即整理目前收集到的回饋（產生日報）
+【查看】
 /issues　列出未完成問題
-/issue 編號　看問題細節與修改建議
-/system 編號 系統代號　改正問題所屬的系統（/systems 看代號）
-/analyze 編號　讀程式碼分析怎麼改（會使用 AI 額度）
-/fix 編號　取得修改指示（可貼給 Claude Code）
-/start 編號　標記為修改中
-/resolve 編號 怎麼改的 | 在哪裡　手動標記完成
-/sync　立即讀取新 commit 並自動配對已修正的問題
-/reopen 編號　取消完成（例如 commit 配錯）
-/wontfix 編號 原因　標記不處理
-/announce　立即產生修正公告草稿與成效評估
+/issue 編號　看問題細節
 /preview　看待發送的公告草稿
-/approve [草稿編號…]　發送公告（不填=全部）
-/skip 草稿編號　不發送該草稿
 /groups　列出群組
-/center 中心名稱　（在群組內輸入）設定此群組的中心名稱
+【處理問題】
+/resolve 編號 怎麼改的 | 在哪裡　標記完成
+/wontfix 編號 原因　標記不處理
+/reopen 編號　改回未完成
+/start 編號　標記處理中
+/system 編號 系統代號　改正問題所屬的系統（/systems 看代號）
+/fix 編號　取得問題說明（可貼給 Claude）
+也可以直接貼上「# 修改回報」或「# 系統更新報告」
+【公告】
+/approve [草稿編號…]　發送公告（不填＝全部）
+/skip 草稿編號　略過（之後不再提醒）
+【立即執行】
+/today　立即整理收集到的回饋
+/announce　立即產生修正公告草稿
+【設定】
+/center 中心名稱　（在群組內輸入）設定中心名稱
 /center 群組代碼 中心名稱　（私訊）設定中心名稱
-/whoami　顯示你的 userId"""
+/whoami　顯示你的 userId
+（/analyze、/sync 需要開啟 CODE_ANALYSIS）"""
 
 
 @dataclass

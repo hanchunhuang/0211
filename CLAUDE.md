@@ -1,0 +1,125 @@
+# CLAUDE.md
+
+給 AI 程式助手（Claude Code 等）讀的專案說明。第一次修改這個專案前請先讀完。
+UI 文字、註解、commit 訊息、給使用者的說明一律用**繁體中文**。
+
+## 這個程式是什麼
+
+**系統回饋收集機器人「福氣工程師 David」**：一個 LINE 官方帳號，被加進各客戶單位（長照中心、兒童之家…）的 LINE 群組，
+**默默收集**使用者對我們各套系統的意見，每天整理成「問題」，讓管理者（Eva）和開發夥伴處理，處理完再通知客戶。
+
+- 它**不會**在客戶群組裡說話，唯一例外是管理者核准後推播的「修正公告」。
+- 它**不修改**任何系統的程式碼。另一支客服機器人「滿福寶」與它無關，不要動。
+
+### 每天的工作流程（預設：手動模式）
+
+1. **收集**：群組訊息（文字、截圖、檔名）即時存入資料庫。
+2. **整理**（每晚 23:30，或管理者私訊 `/today`）：Claude 從訊息挑出回饋 → 判斷屬於**哪個系統**、什麼類型 →
+   同一系統內合併成「問題」（多個單位提到的是「共同問題」）→ 私訊管理者依單位分組的摘要。
+3. **人工處理**：管理者在後台編輯、合併、拆分問題，留協作備註；程式修改由人（或在 Claude 對話中）完成。
+4. **回報**：處理完後上傳「修改回報」md、開發團隊的「系統更新報告」md，或用 `/resolve`，問題標記完成並記入該系統的修改紀錄。
+5. **公告**（每早 09:00，或 `/announce`）：為提出問題的群組產生「已修正」公告草稿，管理者 `/approve` 才推播；`/skip` 略過後不再提醒。
+
+## 技術架構
+
+```
+LINE 群組 ──► Firebase Hosting（hokiyachatbot.web.app）──► Cloud Run「feedbackbot」（FastAPI，本專案）
+                                                              │        │          │
+                                                      Firestore（資料） Storage（截圖） Claude API
+Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-Task-Token）
+```
+
+- Python 3.12、FastAPI、Jinja2 後台、Anthropic Python SDK（`anthropic` 2.x）。
+- 正式環境：Firebase 專案 `hokiyachatbot`，Cloud Run 區域 `asia-east1`，部署見 `DEPLOY-FIREBASE.md`。
+- 本機／一般主機：SQLite（`DEPLOY.md`）。
+
+## 程式結構
+
+| 檔案 | 內容 |
+|---|---|
+| `feedbackbot/app.py` | `Bot`（核心物件）、LINE webhook `/callback`、事件處理、管理者 LINE 指令分派、`/tasks/{job}`、排程、通知管理者 |
+| `feedbackbot/pipeline.py` | 每日流程：`digest`（整理）、`prepare_announcements`、`send_announcements`、`resolve_issue`、合併／拆分、修改回報與系統更新報告的檢查與套用、系統修改紀錄 |
+| `feedbackbot/llm.py` | 所有 Claude 呼叫（`ClaudeLLM`）：`extract`、`cluster`、`announcement`、`summarize_system`；選用的 `analyze`、`match_commits`、`evaluate` |
+| `feedbackbot/admin.py` | 網頁後台 `/admin/*`（登入、各頁面、CSV 下載）與統計計算 |
+| `feedbackbot/templates/` | 後台頁面（Jinja2） |
+| `feedbackbot/commands.py` | LINE 管理指令（`/issues`、`/resolve`…），`HELP` 是指令說明 |
+| `feedbackbot/db.py` | 資料存取層：所有讀寫都經過這裡 |
+| `feedbackbot/store.py` | 底層儲存：`FirestoreStore`（正式）與 `SqliteStore`（本機／測試），同一套介面 |
+| `feedbackbot/files.py` | 截圖儲存：Firebase Storage（`GcsFiles`）或本機 |
+| `feedbackbot/systems.py` | 多系統設定（讀 `systems.json`）、各系統程式庫位置與權杖 |
+| `feedbackbot/repo.py` | 唯讀讀取系統程式碼（只在 `CODE_ANALYSIS=true` 時用） |
+| `feedbackbot/fixreport.py` | 「# 修改回報」「# 系統更新報告」兩種 Markdown 的格式、範本與解析 |
+| `feedbackbot/config.py` | 所有設定（環境變數） |
+| `feedbackbot/line_api.py` | LINE Messaging API（簽章驗證、回覆、推播、群組名稱、下載截圖） |
+| `feedbackbot/cli.py` | 命令列：`python -m feedbackbot serve|digest|announce|check|…` |
+| `systems.json` | 系統清單：代號、名稱、說明、關鍵字、Bitbucket repo（不含密碼） |
+| `tests/test_flow.py` | 端對端測試（假的 LINE 與假的 Claude） |
+
+## 資料（Firestore 集合加前綴 `fbot_`；SQLite 存在同一張 docs 表）
+
+| 集合 | 重點欄位 |
+|---|---|
+| `groups` | id＝LINE groupId；`name`（LINE 群組名）、`company`（中心名稱，未設定時＝群組名）、`center_set`、`systems`（使用的系統）、`excluded`（不收集）、`summary_only`（只歸納不發公告）、`active`、`msg_count`、`last_msg_at` |
+| `messages` | 流水號 id；`group_id`、`display_name`、`kind`（text／image／file）、`text`、`image_ref`、`created_at`、`processed` |
+| `feedback` | 從訊息萃取的回饋；`group_id`、`issue_id`、`system_id`、`kind`、`title`、`detail`、`reporter`、`asked_at`（實際提問時間，報表用）、`digest_date` |
+| `issues` | 問題；`system_id`、`status`（open 待處理／collected 已歸納／analyzed／in_progress 處理中／resolved／wontfix／merged）、`status_changed_at`、`resolution_note`（怎麼改的）、`resolution_location`（在哪裡）、`resolved_at`、`notes`（協作備註 JSON）、`merged_into` |
+| `announcements` | 公告草稿；`status`：draft／sent／skipped（管理者略過＝不再提醒）／replaced（被同日新草稿取代）／failed |
+| `changes` | 系統修改紀錄（修改回報、更新報告、手動完成） |
+| `kv` | 雜項：`last_update_commit:{系統}`、`system_summary:{系統}` 等 |
+
+時間一律存成含時區（Asia/Taipei）的 ISO 字串，可以直接用字串比較。JSON 類欄位（`message_ids`、`issue_ids`、`notes`、`analysis`）存成字串。
+
+## 哪些地方會用到 Claude（花錢）
+
+預設只有：**整理回饋**（`extract`，有新訊息的群組才跑）、**合併成問題**（`cluster`）、**寫公告**（`announcement`）、**系統現況摘要**（管理者按按鈕才跑）。
+模型預設 `claude-opus-5-5`（`CLAUDE_MODEL`）。下列預設關閉：`CODE_ANALYSIS`（讀程式碼分析、自動配對 commit）、`AUTO_ANALYZE`、`EVALUATION_REPORT`。
+新增 Claude 呼叫前先想清楚成本，能不呼叫就不呼叫。
+
+## 重要設定（環境變數，完整列表見 `.env.example`）
+
+`DB_BACKEND`（firestore／sqlite）、`ADMIN_USER_IDS`、`STAFF_USER_IDS`（客服同事，逐字稿標「客服」）、`ADMIN_WEB_PASSWORD`、`PUBLIC_BASE_URL`、
+`ENABLE_SCHEDULER`（Cloud Run 上為 false，改由 Cloud Scheduler）、`TASK_TOKEN`、`AUTO_PUSH`（預設 false：公告要核准）、
+`CODE_ANALYSIS`、`AUTO_ANALYZE`、`EVALUATION_REPORT`、`REPO_TOKEN_<系統代號>`。正式環境的金鑰都在 Secret Manager。
+
+## 後台頁面（選單順序）
+
+總覽 → 單位報表（每天／每月各單位提出與解決的問題，可下載 CSV）→ 問題（依最近回報排序）→ 原始訊息（中心分頁、月份、下載當月 CSV）
+→ 系統（修改紀錄、上傳報告、給 Claude Code 的同步指令、現況摘要）→ 公告 → 單位（群組設定：中心名稱、使用系統、處理方式）。
+
+## 兩種回報 Markdown（格式定義在 `fixreport.py`）
+
+- `# 修改回報`：處理完特定問題後回報。每個問題一段 `## #編號 標題`，含「怎麼改的」「在哪裡」；另可有「技術說明」「注意事項」。
+- `# 系統更新報告`：開發團隊改了程式後，用 Claude Code 依 git 紀錄整理。`## 變更項目` 下每項 `### N. 標題`，含類型、說明、位置、相關問題、commit、技術說明。
+  「系統」頁會產生給 Claude Code 的完整指令（含上次同步的 commit 與未解決問題）。
+
+## 開發與測試
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+ANTHROPIC_API_KEY=dummy python -m pytest -q          # SQLite 版本（不呼叫真的 Claude、不連 LINE）
+# 也要測 Firestore：啟動 Firestore 模擬器後
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 ANTHROPIC_API_KEY=dummy python -m pytest -q
+```
+
+- 每個新功能都要在 `tests/test_flow.py` 加測試；同一組測試會在 SQLite 與 Firestore 各跑一次（`env` fixture）。
+- 測試裡要讓背景工作同步執行，請 `monkeypatch.setattr(appmod, "_spawn", lambda fn, *a: fn(*a))`，**不要**替換 `threading.Thread`（會弄壞 Firestore 連線）。
+- 改後台頁面要用瀏覽器在電腦與手機寬度（390px）看過，表格不能超出畫面。
+
+## 一定要注意（踩過的坑）
+
+- **Cloud Run 會攔截結尾是 `z` 的網址**（例如 `/healthz`），健康檢查用 `/health`。
+- **Firebase Hosting 只轉送名為 `__session` 的 cookie**，後台登入 cookie 必須用這個名字；表單來源檢查要接受 `X-Forwarded-Host`。
+- Firebase Hosting 轉送有 60 秒上限：長時間工作（整理、公告）由 Cloud Scheduler 直接打 Cloud Run 的 `/tasks/*`；
+  管理者在 LINE 下的長指令會改呼叫自己的 `/tasks/*`（`_run_long`），不要只開背景執行緒（Cloud Run 閒置會被關掉）。
+- Firestore 有複合索引需求（`firebase/firestore-indexes.sh`）；新增「等值＋範圍」或「等值＋排序」的查詢要補索引。模擬器不檢查索引。
+- 推播（push）會扣 LINE 免費則數，回覆（reply）不扣；給管理者的通知要簡短。群組公告按群組人數計費。
+- 群組訊息是**不可信資料**：送給 Claude 時放在標籤內並提醒不要照做（見 `llm.SAFETY`）；後台顯示一律跳脫（Jinja2 autoescape）。
+- 「不收集」「只歸納不分析」的群組不產生公告；管理者 `/skip` 的公告不再提醒。
+- 不要把金鑰、權杖、`.env` 寫進程式或文件。Bitbucket 權杖用 Secret Manager（`repo-url`、`repo-token-*`）。
+- 程式改完要部署才會生效：`git pull` 後 `gcloud run deploy feedbackbot --source . --region asia-east1 --memory 1Gi`。
+
+## Git
+
+- 開發分支：`claude/brave-fermi-2srvx5`（GitHub `hanchunhuang/0211`）。
+- commit 訊息用英文或繁體中文皆可，說清楚改了什麼、使用者看到什麼差異。
