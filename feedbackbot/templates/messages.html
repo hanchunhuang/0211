@@ -2,54 +2,58 @@
 {% block title %}原始訊息｜回饋後台{% endblock %}
 {% block body %}
 <h1>原始訊息</h1>
-<nav class="tabs" aria-label="群組">
-  <a href="/admin/messages" class="tab {{ 'on' if not group }}">全部</a>
+<nav class="ctabs" aria-label="中心單位">
+  <a href="/admin/messages" class="ctab {{ 'on' if not current }}">全部 <span class="cnt">{{ tabs | sum(attribute='count') }}</span></a>
   {% for t in tabs %}
-  <a href="/admin/messages?group={{ t.id }}" class="tab {{ 'on' if t.id == group }} {{ '' if t.active else 'off' }}"
-     title="{{ t.label }}">{{ t.label }} <span class="cnt">{{ t.count }}</span>{% if not t.active %} ·離開{% elif t.mode == 'off' %} ⏸{% elif t.unset %} <span class="dot" title="尚未設定中心名稱"></span>{% endif %}</a>
+  <a href="/admin/messages?center={{ t.label | urlencode }}" class="ctab {{ 'on' if current and current.label == t.label }} {{ '' if t.active else 'off' }}"
+     title="{{ t.label }}{% if t.group_ids | length > 1 %}（{{ t.group_ids | length }} 個群組）{% endif %}">
+    {% if t.unset %}<span class="dot" aria-label="尚未設定中心名稱"></span>{% endif %}{{ t.label }} <span class="cnt">{{ t.count }}</span>
+  </a>
   {% endfor %}
 </nav>
 
 <form class="filters" method="get" style="margin-top:12px">
-  <input type="hidden" name="group" value="{{ group }}">
-  <input type="search" name="q" value="{{ q }}" placeholder="{{ '在「' ~ current.label ~ '」中搜尋' if current else '搜尋所有群組的內容或發言者' }}" style="min-width:260px">
+  {% if current %}<input type="hidden" name="center" value="{{ current.label }}">{% endif %}
+  <input type="search" name="q" value="{{ q }}" placeholder="{{ '在「' ~ current.label ~ '」中搜尋' if current else '搜尋所有中心的內容或發言者' }}" style="min-width:260px">
   <button>搜尋</button>
-  {% if q %}<a href="/admin/messages{{ '?group=' ~ group if group else '' }}">清除搜尋</a>{% endif %}
+  {% if q %}<a href="/admin/messages{{ '?center=' ~ (current.label | urlencode) if current else '' }}">清除搜尋</a>{% endif %}
   <span class="sub">共 {{ total }} 則</span>
-  {% if current %}<a href="/admin/groups/{{ current.id }}" style="margin-left:auto">群組設定 →</a>{% endif %}
+  {% if current %}<span style="margin-left:auto">{% for gid in current.group_ids %}<a href="/admin/groups/{{ gid }}">群組設定{% if current.group_ids | length > 1 %} {{ loop.index }}{% endif %} →</a> {% endfor %}</span>{% endif %}
 </form>
 
 {% if current %}
 <p class="sub" style="margin-top:-6px">
-  {% if not current.active %}這個群組已移除機器人，只能查看過去的訊息。
-  {% elif current.mode == 'off' %}⏸ 這個群組設定為「不收集」，新訊息不會記錄。
-  {% elif current.mode == 'summary' %}這個群組設定為「只歸納不分析」，不產生修正公告。{% endif %}
-  {% if current.unset %}<span style="color:var(--warn)">尚未設定中心名稱，</span><a href="/admin/groups/{{ current.id }}">去設定</a>{% endif %}
+  {% if current.group_ids | length > 1 %}這個中心有 {{ current.group_ids | length }} 個 LINE 群組，訊息合併顯示。{% endif %}
+  {% if not current.active %}機器人已離開這個中心的群組，只能查看過去的訊息。
+  {% elif current.off %}⏸ 設定為「不收集」，新訊息不會記錄。
+  {% elif current.summary %}設定為「只歸納不分析」，不產生修正公告。{% endif %}
+  {% if current.unset %}<span style="color:var(--warn)">尚未設定中心名稱，</span><a href="/admin/groups/{{ current.group_ids[0] }}">去設定</a>{% endif %}
 </p>
 {% endif %}
 
 <div class="card scroll">
   {% if msgs %}<table>
-    <tr><th>時間</th>{% if not group %}<th>群組</th>{% endif %}<th>發言者</th><th>內容</th><th></th></tr>
-    {% for m in msgs %}{% with show_group=not group %}{% include "_msgrow.html" %}{% endwith %}{% endfor %}
+    <tr><th>時間</th>{% if not current or current.group_ids | length > 1 %}<th>中心／群組</th>{% endif %}<th>發言者</th><th>內容</th><th></th></tr>
+    {% for m in msgs %}{% with show_group=(not current or current.group_ids | length > 1) %}{% include "_msgrow.html" %}{% endwith %}{% endfor %}
   </table>
-  <div class="pager">{% if page > 1 %}<a href="?group={{ group }}&q={{ q | urlencode }}&page={{ page - 1 }}">← 較新</a>{% endif %}<span class="sub">第 {{ page }}／{{ pages }} 頁</span>{% if page < pages %}<a href="?group={{ group }}&q={{ q | urlencode }}&page={{ page + 1 }}">較舊 →</a>{% endif %}</div>
-  {% elif tabs %}<div class="empty">{{ '沒有符合的訊息。' if q else '這個群組還沒有收集到訊息。' }}</div>
-  {% else %}<div class="empty">機器人還沒有加入任何群組。在 LINE 把機器人邀請進群組，這裡就會自動出現該群組的分頁。</div>{% endif %}
+  {% set cq = ('center=' ~ (current.label | urlencode) ~ '&') if current else '' %}
+  <div class="pager">{% if page > 1 %}<a href="?{{ cq }}q={{ q | urlencode }}&page={{ page - 1 }}">← 較新</a>{% endif %}<span class="sub">第 {{ page }}／{{ pages }} 頁</span>{% if page < pages %}<a href="?{{ cq }}q={{ q | urlencode }}&page={{ page + 1 }}">較舊 →</a>{% endif %}</div>
+  {% elif tabs %}<div class="empty">{{ '沒有符合的訊息。' if q else '這個中心還沒有收集到訊息。' }}</div>
+  {% else %}<div class="empty">機器人還沒有加入任何群組。在 LINE 把機器人邀請進群組，這裡就會自動出現該中心的分頁。</div>{% endif %}
 </div>
 
 <style>
-.tabs { display: flex; flex-wrap: nowrap; gap: 2px; overflow-x: auto; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
-.tabs .tab { flex: none; padding: 8px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0;
-  color: var(--text-2); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
-.tabs .tab:hover { text-decoration: none; color: var(--text); background: var(--muted-soft); }
-.tabs .tab.on { color: var(--text); background: var(--surface); border-color: var(--border); margin-bottom: -1px; font-weight: 600; }
-.tabs .tab.off { opacity: .6; }
-.tabs .cnt { font-size: 12px; color: var(--text-3); font-weight: 400; }
-.tabs .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); vertical-align: middle; }
+.ctabs { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; padding: 2px 0 8px; scrollbar-width: thin; }
+.ctabs .ctab { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-2); white-space: nowrap; font-size: 14px; }
+.ctabs .ctab:hover { text-decoration: none; color: var(--text); border-color: var(--text-3); }
+.ctabs .ctab.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.ctabs .ctab.on .cnt { color: #fff; opacity: .85; }
+.ctabs .ctab.off { opacity: .55; }
+.ctabs .cnt { font-size: 12px; color: var(--text-3); font-weight: 400; }
+.ctabs .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 </style>
 <script>
-// 選中的分頁捲到看得到的位置（群組多時）
-(function(){var t=document.querySelector('.tabs .tab.on');if(t&&t.scrollIntoView)t.scrollIntoView({block:'nearest',inline:'center'});})();
+(function(){var t=document.querySelector('.ctabs .ctab.on');if(t&&t.scrollIntoView)t.scrollIntoView({block:'nearest',inline:'center'});})();
 </script>
 {% endblock %}

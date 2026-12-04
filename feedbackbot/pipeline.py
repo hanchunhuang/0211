@@ -726,7 +726,7 @@ def prepare_announcements(db: DB, llm: LLM, settings: Settings, now: datetime | 
     with RUN_LOCK:
         # ---- 成效評估：自上次評估後新完成的問題 ----
         since = db.get_kv("last_evaluation_at") or "0000"
-        newly = db.issues_resolved_since(since)
+        newly = db.issues_resolved_since(since) if settings.evaluation_report else []
         if newly:
             payload = [
                 {"issue_id": i["id"], "system": systems.name(i.get("system_id")), "title": i["title"],

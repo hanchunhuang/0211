@@ -137,6 +137,7 @@ def env(tmp_path, request):
     s.repo_auto_update = False
     s.auto_analyze = True   # 原本的測試假設自動分析；手動分析另有測試
     s.code_analysis = True  # 原本的測試假設會讀程式碼；手動模式另有測試
+    s.evaluation_report = True
     line = FakeLine()
     bot = Bot(settings=s, db=_make_db(request.param), line=line, llm=FakeLLM())
     client = TestClient(create_app(bot, start_scheduler=False))
@@ -344,11 +345,9 @@ def test_admin_web(env):
     aid = bot.db.drafts()[0]["id"]
     client.post(f"/admin/announcements/{aid}/approve", headers={"origin": "http://testserver"})
     assert any(to in (GA, GB) for to, _ in line.pushes)
-    r = client.get("/admin/reports")
-    assert "日報" in r.text
-    name = r.text.split("?name=")[1].split('"')[0]
-    assert client.get(f"/admin/reports?name={name}").status_code == 200
-    assert client.get("/admin/reports?name=../../etc/passwd").status_code == 404
+    r = client.get("/admin/reports", follow_redirects=False)        # 「報告」頁已移除 → 導到單位報表
+    assert r.status_code == 303 and r.headers["location"] == "/admin/unit-report"
+    assert "/admin/reports" not in client.get("/admin").text
     assert client.get("/admin/images/1").status_code == 404
 
 
@@ -764,7 +763,7 @@ def test_ignored_groups_get_no_announcement_and_messages_by_group(env):
     client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
     page = client.get("/admin/messages").text
     assert "甲公司-系統群" in page and "乙公司-系統群" in page and "訂單匯出沒有出貨日期" in page
-    assert 'class="tabs"' in page and "<select" not in page.split("<h1>原始訊息</h1>")[1]
+    assert 'class="ctabs"' in page and "<select" not in page.split("<h1>原始訊息</h1>")[1]
     one = client.get(f"/admin/messages?group={GB}").text
     assert "匯出少了出貨日" in one and "訂單匯出沒有出貨日期" not in one
     assert "只歸納不分析" in client.get(f"/admin/messages?group={GA}").text
@@ -821,3 +820,26 @@ def test_new_group_without_join_event_is_registered_everywhere(env):
     client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
     for url in ("/admin/messages", "/admin/units", "/admin", "/admin/issues", "/admin/unit-report"):
         assert "甲中心" in client.get(url).text, url
+
+
+def test_message_tabs_by_center_and_nav_order(env):
+    """原始訊息依中心分頁：同一個中心的多個群組合併成一個分頁。選單順序：總覽、單位報表…單位在最後。"""
+    bot, line, client = env
+    gc = "Cgroup_cccccccc"
+    for gid in (GA, GB, gc):
+        bot.db.upsert_group(gid, datetime(2026, 11, 20, tzinfo=TZ), gid[-4:])
+    bot.db.set_group_company(GA, "椰子園")
+    bot.db.set_group_company(gc, "椰子園")          # 同一個中心的第二個群組
+    bot.db.set_group_company(GB, "南老")
+    post(client, text_ev(GA, "U1", "A群組的訊息"), text_ev(gc, "U2", "C群組的訊息"), text_ev(GB, "U3", "B群組的訊息"))
+    bot.s.admin_web_password = "pw"
+    client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
+    page = client.get("/admin/messages").text
+    assert page.count('class="ctab ') == 3                     # 全部、椰子園、南老
+    yz = client.get("/admin/messages?center=椰子園").text
+    assert "A群組的訊息" in yz and "C群組的訊息" in yz and "B群組的訊息" not in yz and "2 個 LINE 群組" in yz
+    assert "B群組的訊息" in client.get(f"/admin/messages?group={GB}").text   # 舊連結仍可用
+    nav = page.split("<nav>")[1].split("</nav>")[0]
+    order = [x for x in ("總覽", "單位報表", "問題", "原始訊息", "系統", "公告", ">單位<") if x in nav]
+    assert order == ["總覽", "單位報表", "問題", "原始訊息", "系統", "公告", ">單位<"]
+    assert nav.index("單位報表") < nav.index(">單位<") and "報告<" not in nav

@@ -71,7 +71,7 @@ class Bot:
     def job_digest(self) -> str:
         try:
             res = pipeline.digest(self.db, self.llm, self.s, self.now(), files=self.files, systems=self.systems)
-            msg = res.admin_summary + (f"\n\n完整日報：{self._report_link(res.report_name)}" if res.report_name else "")
+            msg = res.admin_summary + (f"\n\n到後台看問題：{self._report_link(res.report_name)}" if res.report_name else "")
         except Exception as e:  # noqa: BLE001
             log.exception("digest failed")
             msg = f"⚠️ 整理回饋失敗：{e}"
@@ -258,9 +258,10 @@ class Bot:
             return None
 
     def _report_link(self, name: str) -> str:
+        """LINE 通知裡的後台連結（「報告」頁已移除，改指向問題清單）。"""
         if self.s.public_base_url:
-            return f"{self.s.public_base_url}/admin/reports?name={name}"
-        return f"後台「報告」→ {name}"
+            return f"{self.s.public_base_url}/admin/issues"
+        return "後台「問題」頁"
 
     def _display_name(self, chat_id: str, user_id: str | None) -> str | None:
         if not user_id:

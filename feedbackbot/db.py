@@ -169,10 +169,11 @@ class DB:
             where.insert(0, ("group_id", "==", group_id))
         return [m["created_at"] for m in self.s.find("messages", where, fields=["created_at"])]
 
-    def messages_page(self, group_id: str = "", q: str = "", page: int = 1,
+    def messages_page(self, group_id: str | list[str] = "", q: str = "", page: int = 1,
                       size: int = 100, search_window: int = 3000) -> tuple[list[dict], int]:
-        """分頁列出訊息（新到舊）。有關鍵字時在最近 search_window 則中搜尋。"""
-        where = [("group_id", "==", group_id)] if group_id else []
+        """分頁列出訊息（新到舊）。group_id 可以是一個或多個群組；有關鍵字時在最近 search_window 則中搜尋。"""
+        ids = [group_id] if isinstance(group_id, str) and group_id else list(group_id or [])
+        where = [("group_id", "==", ids[0])] if len(ids) == 1 else ([("group_id", "in", ids)] if ids else [])
         page = max(1, page)
         if q:
             recent = self.s.find("messages", where, order_by="id", desc=True, limit=search_window)

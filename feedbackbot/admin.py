@@ -230,21 +230,31 @@ def build_router(get_bot: Callable) -> APIRouter:
 
     # ------------------------------------------------------------ 訊息
     @r.get("/messages", response_class=HTMLResponse)
-    def messages(request: Request, group: str = "", q: str = "", page: int = 1):
+    def messages(request: Request, center: str = "", group: str = "", q: str = "", page: int = 1):
         db = get_bot().db
-        # 分頁標籤：所有群組（啟用中的在前，依最後訊息時間由新到舊），新加入的群組會自動出現
-        groups = sorted(db.groups(), key=lambda g: g.get("last_msg_at") or "", reverse=True)
-        groups.sort(key=lambda g: not g.get("active"))
-        tabs = [{"id": g["id"], "label": db.group_label(g["id"]), "count": g.get("msg_count") or 0,
-                 "active": g.get("active"), "mode": db.group_mode(g), "unset": not g.get("center_set")}
-                for g in groups]
-        if group and not db.group(group):
-            group = ""
-        msgs, total = db.messages_page(group, q.strip(), page, PAGE_SIZE)
+        # 分頁標籤：每個中心單位一個（同一個中心的多個 LINE 群組合併）；新加入的群組會自動出現
+        centers: dict[str, dict] = {}
+        for g in db.groups():
+            label = db.group_label(g["id"])
+            c = centers.setdefault(label, {"label": label, "group_ids": [], "count": 0, "last": "",
+                                           "active": False, "unset": False, "off": True, "summary": True})
+            c["group_ids"].append(g["id"])
+            c["count"] += g.get("msg_count") or 0
+            c["last"] = max(c["last"], g.get("last_msg_at") or "")
+            c["active"] = c["active"] or bool(g.get("active"))
+            c["unset"] = c["unset"] or (bool(g.get("active")) and not g.get("center_set"))
+            mode = db.group_mode(g)
+            c["off"] = c["off"] and mode == "off"
+            c["summary"] = c["summary"] and mode == "summary"
+        tabs = sorted(centers.values(), key=lambda c: c["last"], reverse=True)
+        tabs.sort(key=lambda c: not c["active"])
+        if group and db.group(group):            # 舊連結：?group=… → 對應的中心分頁
+            center = db.group_label(group)
+        current = centers.get(center)
+        msgs, total = db.messages_page(current["group_ids"] if current else "", q.strip(), page, PAGE_SIZE)
         _mark_used(msgs, db.all_feedback())
-        return render(request, "messages.html", tabs=tabs, msgs=msgs, group=group, q=q, page=page,
-                      pages=max(1, -(-total // PAGE_SIZE)), total=total, label=db.group_label,
-                      current=next((t for t in tabs if t["id"] == group), None))
+        return render(request, "messages.html", tabs=tabs, current=current, msgs=msgs, q=q, page=page,
+                      pages=max(1, -(-total // PAGE_SIZE)), total=total, label=db.group_label)
 
     @r.get("/images/{mid}")
     def image(mid: int):
@@ -503,17 +513,10 @@ def build_router(get_bot: Callable) -> APIRouter:
         return back("/admin/announcements")
 
     # ------------------------------------------------------------ 報告
-    @r.get("/reports", response_class=HTMLResponse)
-    def reports(request: Request, name: str = ""):
-        db = get_bot().db
-        files = db.report_names()
-        content = ""
-        if name:
-            rep = db.report(name) if name in files else None
-            if not rep:
-                raise HTTPException(404)
-            content = rep["content"]
-        return render(request, "reports.html", files=files, name=name, content=content)
+    @r.get("/reports")
+    def reports():
+        # 「報告」頁已移除；舊連結導到單位報表
+        return back("/admin/unit-report")
 
     router = APIRouter()
     router.include_router(public)

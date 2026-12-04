@@ -32,6 +32,8 @@ class Settings:
     # false（預設，手動模式）：David 不讀程式碼——不分析、不自動配對 commit；問題由你和夥伴處理後手動標記完成
     # true：開啟讀程式碼的功能（分析按鈕、/analyze、每早自動配對 commit）
     code_analysis: bool = field(default_factory=lambda: _bool(os.getenv("CODE_ANALYSIS"), False))
+    # 每早用 AI 產生「修正成效評估」報告（預設關閉；需要時設 true）
+    evaluation_report: bool = field(default_factory=lambda: _bool(os.getenv("EVALUATION_REPORT"), False))
     # ---- 資料庫與檔案 ----
     # firestore（Firebase 正式環境）或 sqlite（本機／一般主機）
     db_backend: str = field(default_factory=lambda: os.getenv("DB_BACKEND", "sqlite").strip().lower())
