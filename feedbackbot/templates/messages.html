@@ -43,7 +43,7 @@
 </div>
 
 <style>
-.ctabs { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; padding: 2px 0 8px; scrollbar-width: thin; }
+.ctabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0 8px; }   /* 全部中心都顯示，放不下就換行 */
 .ctabs .ctab { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--surface); color: var(--text-2); white-space: nowrap; font-size: 14px; }
 .ctabs .ctab:hover { text-decoration: none; color: var(--text); border-color: var(--text-3); }
@@ -53,7 +53,4 @@
 .ctabs .cnt { font-size: 12px; color: var(--text-3); font-weight: 400; }
 .ctabs .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 </style>
-<script>
-(function(){var t=document.querySelector('.ctabs .ctab.on');if(t&&t.scrollIntoView)t.scrollIntoView({block:'nearest',inline:'center'});})();
-</script>
 {% endblock %}
