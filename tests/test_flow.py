@@ -635,7 +635,7 @@ def test_manual_mode_collaboration_and_unit_report(env):
         "title": "匯出報表缺出貨日期", "summary": "兩家都反映", "kind": "bug", "system": export["system_id"],
         "priority": "P1", "module": "訂單", "assignee": "Becca"})
     e = bot.db.issue(export["id"])
-    assert e["title"] == "匯出報表缺出貨日期" and e["assignee"] == "Becca" and e["priority"] == "P1"
+    assert e["title"] == "匯出報表缺出貨日期" and e["module"] == "訂單"
     # 備註（記住署名）
     r = client.post(f"/admin/issues/{export['id']}/note", headers=origin, data={"author": "Eva", "text": "已和 Becca 討論"},
                     follow_redirects=False)
@@ -661,7 +661,7 @@ def test_manual_mode_collaboration_and_unit_report(env):
     r = client.get("/admin/unit-report?period=day&date=2026-11-22")
     assert "匯出加上出貨日期" in r.text and "訂單匯出沒有出貨日期" not in r.text   # 22 日：只有解決，沒有新提問
     csv_text = client.get("/admin/unit-report.csv?period=month&date=2026-11").content.decode("utf-8-sig")
-    assert "詢問" in csv_text and "已解決" in csv_text and "Becca" in csv_text
+    assert "詢問" in csv_text and "已解決" in csv_text and "負責人" not in csv_text
     assert client.get("/admin/unit-report?period=month&date=bad").status_code == 200
 
 
@@ -923,7 +923,7 @@ def test_issues_sorted_by_latest_report(env):
     client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
     page = client.get("/admin/issues").text
     assert page.index("匯出缺出貨日期") < page.index("低庫存提醒")      # 11/21 比 11/20 新，排前面
-    assert "2026-11-21 15:30" in page
+    assert "11/21 15:30" in page
     # 庫存提醒又有人回報 → 跑到最前面
     post(client, text_ev(GB, "U2", "庫存提醒什麼時候會有", ts=datetime(2026, 11, 22, 8, 0, tzinfo=TZ)))
     pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 22, 23, 30, tzinfo=TZ))
@@ -942,4 +942,5 @@ def test_issue_list_shows_status_change_time(env):
     bot.s.admin_web_password = "pw"
     client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
     page = client.get("/admin/issues").text
-    assert "狀態調整" in page and "2026-11-22 09:15" in page
+    assert "狀態調整" in page and "11/22 09:15" in page
+    assert "優先級" not in page and "負責人" not in page

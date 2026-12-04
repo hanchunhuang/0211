@@ -38,10 +38,10 @@
 <h2>這個群組反映的問題</h2>
 <div class="card scroll">
   {% if issues %}<table>
-    <tr><th>#</th><th>問題</th><th>類型</th><th>優先級</th><th>狀態</th><th>範圍</th><th class="n">本群回饋</th></tr>
+    <tr><th>#</th><th>問題</th><th>類型</th><th>狀態</th><th>範圍</th><th class="n">本群回饋</th></tr>
     {% for i in issues %}{% set ng = shared(i.id) %}
     <tr><td>{{ i.id }}</td><td class="title-col"><a href="/admin/issues/{{ i.id }}">{{ i.title }}</a></td>
-      <td>{{ KIND_ZH.get(i.kind, i.kind) }}</td><td><span class="pill {{ i.priority }}">{{ i.priority or '-' }}</span></td>
+      <td>{{ KIND_ZH.get(i.kind, i.kind) }}</td>
       <td><span class="pill {{ i.status }}">{{ STATUS_ZH.get(i.status) }}</span></td>
       <td>{% if ng >= 2 %}<span class="pill common">共同（{{ ng }} 家）</span>{% else %}<span class="pill">單一</span>{% endif %}</td>
       <td class="n">{{ i.n }}</td></tr>

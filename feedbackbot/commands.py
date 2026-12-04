@@ -86,7 +86,7 @@ def handle(ctx: Ctx, text: str) -> str:
             for i in items:
                 n = len(db.issue_groups(i["id"]))
                 tag = "🔁" if n >= 2 else "👤"
-                lines.append(f"{tag} #{i['id']} [{i['priority'] or '-'}] {i['title']}（{STATUS_ZH.get(i['status'])}，{n}個單位）")
+                lines.append(f"{tag} #{i['id']} {i['title']}（{STATUS_ZH.get(i['status'])}，{n}個單位）")
         return "\n".join(lines)
 
     if cmd == "/analyze":
@@ -123,7 +123,7 @@ def handle(ctx: Ctx, text: str) -> str:
             return "找不到這個問題編號"
         cos = "、".join(db.group_label(g) for g in db.issue_groups(iid))
         out = [f"#{i['id']} {i['title']}", f"系統：{_sys_name(ctx, i.get('system_id'))}",
-               f"{KIND_ZH.get(i['kind'], i['kind'])}｜{i['priority'] or '-'}｜"
+               f"{KIND_ZH.get(i['kind'], i['kind'])}｜"
                f"{STATUS_ZH.get(i['status'])}｜{cos}", "", i["summary"], "", "回饋："]
         for f in db.issue_feedback(iid):
             out.append(f"• [{db.group_label(f['group_id'])}] {f['reporter'] or ''}：{f['detail']}")

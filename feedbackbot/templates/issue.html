@@ -11,29 +11,25 @@
 <p class="sub"><a href="/admin/issues">問題</a> ／ #{{ i.id }}</p>
 <h1>#{{ i.id }} {{ i.title }}</h1>
 <p><span class="pill {{ i.status }}">{{ STATUS_ZH.get(i.status) }}</span>
-  <span class="pill {{ i.priority }}">{{ i.priority or '-' }}</span>
   <span class="pill common">{{ sysname(i.system_id) }}</span>
   <span class="pill">{{ KIND_ZH.get(i.kind, i.kind) }}</span>
   {% if by_group | length >= 2 %}<span class="pill common">共同問題：{{ by_group | length }} 個單位</span>{% else %}<span class="pill">單一單位</span>{% endif %}
-  {% if i.assignee %}<span class="pill in_progress">負責人：{{ i.assignee }}</span>{% endif %}
   {% if i.status == 'merged' %}<span class="pill">已併入 <a href="/admin/issues/{{ i.merged_into }}">#{{ i.merged_into }}</a></span>{% endif %}
   <span class="sub">模組：{{ i.module or '-' }}　建立 {{ i.created_at | t }}</span></p>
 <div class="grid2">
   <div>
     <div class="card"><strong>問題摘要</strong><div class="msg">{{ i.summary }}</div>
       {% if i.status != 'merged' %}
-      <details style="margin-top:10px"><summary>✏️ 編輯問題（標題、說明、系統、類型、優先級、負責人）</summary>
+      <details style="margin-top:10px"><summary>✏️ 編輯問題（標題、說明、系統、類型）</summary>
         <form method="post" action="/admin/issues/{{ i.id }}/edit" style="margin-top:8px;display:grid;gap:6px">
           <label class="sub">標題<input type="text" name="title" value="{{ i.title }}" required style="width:100%"></label>
           <label class="sub">說明<textarea name="summary">{{ i.summary }}</textarea></label>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <label class="sub">系統<br><select name="system">{% for sid, sname in sys_options %}<option value="{{ sid }}" {{ 'selected' if i.system_id == sid }}>{{ sname }}</option>{% endfor %}</select></label>
             <label class="sub">類型<br><select name="kind">{% for k, v in KIND_ZH.items() %}<option value="{{ k }}" {{ 'selected' if i.kind == k }}>{{ v }}</option>{% endfor %}</select></label>
-            <label class="sub">優先級<br><select name="priority"><option value="">-</option>{% for p in ('P0','P1','P2','P3') %}<option {{ 'selected' if i.priority == p }}>{{ p }}</option>{% endfor %}</select></label>
-            <label class="sub">負責人<br><input type="text" name="assignee" value="{{ i.assignee or '' }}" placeholder="例如：Becca"></label>
             <label class="sub">功能／模組<br><input type="text" name="module" value="{{ i.module or '' }}"></label>
           </div>
-          <p style="margin:0"><button class="primary">儲存</button> <span class="sub">P0＝影響營運需立即處理 … P3＝有空再做</span></p>
+          <p style="margin:0"><button class="primary">儲存</button></p>
         </form>
       </details>
       {% endif %}

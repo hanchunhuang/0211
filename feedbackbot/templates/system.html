@@ -47,7 +47,7 @@
     <h2>未完成問題（{{ open_issues | length }}）</h2>
     <div class="card">
       {% for i in open_issues %}<div style="margin-bottom:6px"><a href="/admin/issues/{{ i.id }}">#{{ i.id }} {{ i.title }}</a>
-        <span class="pill {{ i.status }}">{{ STATUS_ZH.get(i.status) }}</span>{% if i.assignee %} <span class="sub">{{ i.assignee }}</span>{% endif %}</div>
+        <span class="pill {{ i.status }}">{{ STATUS_ZH.get(i.status) }}</span></div>
       {% else %}<div class="empty">沒有未完成的問題 🎉</div>{% endfor %}
     </div>
   </div>

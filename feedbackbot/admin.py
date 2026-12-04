@@ -41,12 +41,16 @@ def _fmt_time(iso: str | None) -> str:
     if not iso:
         return ""
     try:
+        if len(iso) == 10:   # 只有日期
+            return datetime.fromisoformat(iso).strftime("%m/%d")
         return datetime.fromisoformat(iso).strftime("%m/%d %H:%M")
     except ValueError:
         return iso
 
 
 TEMPLATES.env.filters["t"] = _fmt_time
+# 系統名稱只取括號前的主要名稱（列表比較不擠），完整名稱放在滑鼠提示
+TEMPLATES.env.filters["shortname"] = lambda n: re.split(r"[（(]", n or "", maxsplit=1)[0].strip() or n
 TEMPLATES.env.filters["fromjson"] = lambda s: json.loads(s) if s else None
 
 
@@ -303,10 +307,10 @@ def build_router(get_bot: Callable) -> APIRouter:
         i = bot.db.issue(iid)
         if not i:
             raise HTTPException(404)
-        if kind not in KIND_ZH or not bot.systems.valid(system) or priority not in ("", "P0", "P1", "P2", "P3"):
+        if kind not in KIND_ZH or not bot.systems.valid(system):
             raise HTTPException(400, "欄位內容不正確")
         fields = {"title": title.strip()[:200] or i["title"], "summary": summary.strip(), "kind": kind,
-                  "priority": priority or None, "module": module.strip() or None, "assignee": assignee.strip() or None}
+                  "module": module.strip() or None}
         if system != i.get("system_id"):
             fields["system_id"] = system
             for f in bot.db.issue_feedback(iid):
@@ -460,14 +464,14 @@ def build_router(get_bot: Callable) -> APIRouter:
         rep = build_unit_report(bot.db, bot.systems, bot.now(), period, date, group)
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["區塊", "單位", "日期", "問題編號", "系統", "類型", "標題", "內容／怎麼改", "提出者／位置", "目前狀態", "負責人"])
+        w.writerow(["區塊", "單位", "日期", "問題編號", "系統", "類型", "標題", "內容／怎麼改", "提出者／位置", "目前狀態"])
         for u in rep["units"]:
             for x in u["asked"]:
                 w.writerow(["詢問", u["label"], x["date"], x["issue_id"] or "", x["system"], x["kind"], x["title"],
-                            x["detail"], x["reporter"], x["status"], x["assignee"]])
+                            x["detail"], x["reporter"], x["status"]])
             for x in u["solved"]:
                 w.writerow(["已解決", u["label"], x["date"], x["id"], x["system"], x["kind"], x["title"],
-                            x["note"], x["where"], "已完成", x["assignee"]])
+                            x["note"], x["where"], "已完成"])
         name = f"unit-report-{rep['key']}.csv"
         return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
