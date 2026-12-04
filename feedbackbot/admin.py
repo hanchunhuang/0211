@@ -234,8 +234,10 @@ def build_router(get_bot: Callable) -> APIRouter:
 
     # ------------------------------------------------------------ 訊息
     @r.get("/messages", response_class=HTMLResponse)
-    def messages(request: Request, center: str = "", group: str = "", q: str = "", page: int = 1):
-        db = get_bot().db
+    def messages(request: Request, center: str = "", group: str = "", q: str = "", page: int = 1, month: str = ""):
+        bot = get_bot()
+        db = bot.db
+        month = month if re.fullmatch(r"\d{4}-\d{2}", month or "") else ""
         # 分頁標籤：每個中心單位一個（同一個中心的多個 LINE 群組合併）；新加入的群組會自動出現
         centers: dict[str, dict] = {}
         for g in db.groups():
@@ -254,11 +256,41 @@ def build_router(get_bot: Callable) -> APIRouter:
         tabs.sort(key=lambda c: not c["active"])
         if group and db.group(group):            # 舊連結：?group=… → 對應的中心分頁
             center = db.group_label(group)
+        if month:   # 選了月份：分頁上的數字改成那個月的訊息數
+            for t in tabs:
+                t["count"] = db.count_messages_in_month(t["group_ids"], month)
         current = centers.get(center)
-        msgs, total = db.messages_page(current["group_ids"] if current else "", q.strip(), page, PAGE_SIZE)
+        msgs, total = db.messages_page(current["group_ids"] if current else "", q.strip(), page, PAGE_SIZE, month=month)
         _mark_used(msgs, db.all_feedback())
         return render(request, "messages.html", tabs=tabs, current=current, msgs=msgs, q=q, page=page,
-                      pages=max(1, -(-total // PAGE_SIZE)), total=total, label=db.group_label)
+                      pages=max(1, -(-total // PAGE_SIZE)), total=total, label=db.group_label,
+                      month=month, months=_month_options(db, bot.now()))
+
+    @r.get("/messages.csv")
+    def messages_csv(center: str = "", month: str = ""):
+        bot = get_bot()
+        db = bot.db
+        if not re.fullmatch(r"\d{4}-\d{2}", month or ""):
+            raise HTTPException(400, "請選擇月份")
+        ids = [g["id"] for g in db.groups() if db.group_label(g["id"]) == center] if center else []
+        if center and not ids:
+            raise HTTPException(404)
+        rows = db.messages_in_month(ids, month)
+        _mark_used(rows, db.all_feedback())
+        base = bot.s.public_base_url
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["時間", "中心", "LINE 群組", "發言者", "類型", "內容", "截圖", "整理成回饋"])
+        kind_zh = {"text": "文字", "image": "截圖", "file": "檔案"}
+        for m in rows:
+            g = db.group(m["group_id"]) or {}
+            w.writerow([m["created_at"][:16].replace("T", " "), db.group_label(m["group_id"]), g.get("name") or "",
+                        m.get("display_name") or "", kind_zh.get(m["kind"], m["kind"]), m.get("text") or "",
+                        f"{base}/admin/images/{m['id']}" if m.get("image_ref") else "",
+                        f"#{m['feedback_id']}" if m.get("feedback_id") else ""])
+        name = f"messages-{month}{'-' + center if center else ''}.csv"
+        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
     @r.get("/images/{mid}")
     def image(mid: int):
@@ -696,6 +728,17 @@ def _mark_used(msgs: list[dict], feedback: list[dict]) -> None:
 
 
 # ====================================================================== 單位報表
+
+
+def _month_options(db, now: datetime) -> list[str]:
+    """從最早加入的群組到這個月，新到舊。"""
+    first = min((g.get("joined_at") or now.isoformat())[:7] for g in db.groups()) if db.groups() else now.strftime("%Y-%m")
+    y, m = now.year, now.month
+    out = []
+    while f"{y:04d}-{m:02d}" >= first and len(out) < 60:
+        out.append(f"{y:04d}-{m:02d}")
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    return out
 
 
 def _period(now: datetime, period: str, date: str) -> tuple[str, str, str, str]:

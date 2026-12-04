@@ -169,12 +169,39 @@ class DB:
             where.insert(0, ("group_id", "==", group_id))
         return [m["created_at"] for m in self.s.find("messages", where, fields=["created_at"])]
 
+    @staticmethod
+    def month_range(month: str) -> tuple[str, str]:
+        """'2026-12' → ('2026-12-01', '2027-01-01')；時間字串可以直接用字串比較。"""
+        y, m = (int(x) for x in month.split("-")[:2])
+        ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
+        return f"{y:04d}-{m:02d}-01", f"{ny:04d}-{nm:02d}-01"
+
+    def messages_in_month(self, group_id: str | list[str], month: str) -> list[dict]:
+        """某個月份的所有訊息（舊到新）。"""
+        ids = [group_id] if isinstance(group_id, str) and group_id else list(group_id or [])
+        where = [("group_id", "==", ids[0])] if len(ids) == 1 else ([("group_id", "in", ids)] if ids else [])
+        start, end = self.month_range(month)
+        where += [("created_at", ">=", start), ("created_at", "<", end)]
+        return sorted(self.s.find("messages", where), key=lambda m: m["id"])
+
+    def count_messages_in_month(self, group_ids: list[str], month: str) -> int:
+        start, end = self.month_range(month)
+        return sum(self.s.count("messages", [("group_id", "==", g), ("created_at", ">=", start), ("created_at", "<", end)])
+                   for g in group_ids)
+
     def messages_page(self, group_id: str | list[str] = "", q: str = "", page: int = 1,
-                      size: int = 100, search_window: int = 3000) -> tuple[list[dict], int]:
-        """分頁列出訊息（新到舊）。group_id 可以是一個或多個群組；有關鍵字時在最近 search_window 則中搜尋。"""
+                      size: int = 100, search_window: int = 3000, month: str = "") -> tuple[list[dict], int]:
+        """分頁列出訊息（新到舊）。group_id 可以是一個或多個群組；month（YYYY-MM）只看那個月；
+        有關鍵字時在最近 search_window 則中搜尋。"""
         ids = [group_id] if isinstance(group_id, str) and group_id else list(group_id or [])
         where = [("group_id", "==", ids[0])] if len(ids) == 1 else ([("group_id", "in", ids)] if ids else [])
         page = max(1, page)
+        if month:
+            rows = list(reversed(self.messages_in_month(ids, month)))
+            if q:
+                ql = q.lower()
+                rows = [m for m in rows if ql in (m.get("text") or "").lower() or ql in (m.get("display_name") or "").lower()]
+            return rows[(page - 1) * size: page * size], len(rows)
         if q:
             recent = self.s.find("messages", where, order_by="id", desc=True, limit=search_window)
             ql = q.lower()

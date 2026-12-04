@@ -763,7 +763,7 @@ def test_ignored_groups_get_no_announcement_and_messages_by_group(env):
     client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
     page = client.get("/admin/messages").text
     assert "甲公司-系統群" in page and "乙公司-系統群" in page and "訂單匯出沒有出貨日期" in page
-    assert 'class="ctabs"' in page and "<select" not in page.split("<h1>原始訊息</h1>")[1]
+    assert 'class="ctabs"' in page and '<select name="group"' not in page
     one = client.get(f"/admin/messages?group={GB}").text
     assert "匯出少了出貨日" in one and "訂單匯出沒有出貨日期" not in one
     assert "只歸納不分析" in client.get(f"/admin/messages?group={GA}").text
@@ -944,3 +944,29 @@ def test_issue_list_shows_status_change_time(env):
     page = client.get("/admin/issues").text
     assert "狀態調整" in page and "11/22 09:15" in page
     assert "優先級" not in page and "負責人" not in page
+
+
+def test_messages_by_month_and_csv(env):
+    bot, line, client = env
+    bot.db.upsert_group(GA, datetime(2026, 10, 1, tzinfo=TZ), "甲")
+    bot.db.upsert_group(GB, datetime(2026, 10, 1, tzinfo=TZ), "乙")
+    bot.db.set_group_company(GA, "甲")
+    bot.db.set_group_company(GB, "乙")
+    post(client, text_ev(GA, "U1", "十月的訊息", ts=datetime(2026, 10, 15, 9, 0, tzinfo=TZ)),
+         text_ev(GA, "U1", "十一月的訊息", ts=datetime(2026, 11, 3, 9, 0, tzinfo=TZ)),
+         text_ev(GB, "U2", "乙的十一月訊息", ts=datetime(2026, 11, 30, 23, 59, tzinfo=TZ)),
+         text_ev(GB, "U2", "十二月的訊息", ts=datetime(2026, 12, 1, 0, 0, tzinfo=TZ)))
+    bot.s.admin_web_password = "pw"
+    client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
+    page = client.get("/admin/messages?month=2026-11").text
+    assert "十一月的訊息" in page and "乙的十一月訊息" in page and "十月的訊息" not in page and "十二月的訊息" not in page
+    assert "2026 年 11 月" in page and "messages.csv?month=2026-11" in page
+    only_a = client.get("/admin/messages?month=2026-11&center=甲").text
+    assert "十一月的訊息" in only_a and "乙的十一月訊息" not in only_a
+    assert 'value="2026-10"' in page                                     # 月份選單從最早的月份開始
+    csv_all = client.get("/admin/messages.csv?month=2026-11").content.decode("utf-8-sig")
+    assert "十一月的訊息" in csv_all and "乙的十一月訊息" in csv_all and "十月的訊息" not in csv_all
+    assert csv_all.splitlines()[0].startswith("時間,中心")
+    csv_a = client.get("/admin/messages.csv?month=2026-11&center=甲").content.decode("utf-8-sig")
+    assert "十一月的訊息" in csv_a and "乙的" not in csv_a
+    assert client.get("/admin/messages.csv").status_code == 400

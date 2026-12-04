@@ -2,10 +2,22 @@
 {% block title %}原始訊息｜回饋後台{% endblock %}
 {% block body %}
 <h1>原始訊息</h1>
+{% set mq = ('&month=' ~ month) if month else '' %}
+<form method="get" class="filters" style="margin-bottom:10px">
+  {% if current %}<input type="hidden" name="center" value="{{ current.label }}">{% endif %}
+  <label class="sub" for="month">月份</label>
+  <select id="month" name="month" onchange="this.form.submit()">
+    <option value="">全部月份</option>
+    {% for mo in months %}<option value="{{ mo }}" {{ 'selected' if mo == month }}>{{ mo[:4] }} 年 {{ mo[5:] | int }} 月</option>{% endfor %}
+  </select>
+  {% if month %}
+    <a class="primary" href="/admin/messages.csv?month={{ month }}{% if current %}&center={{ current.label | urlencode }}{% endif %}">⬇ 下載{{ '「' ~ current.label ~ '」' if current else '全部中心' }} {{ month[:4] }} 年 {{ month[5:] | int }} 月的訊息（CSV）</a>
+  {% else %}<span class="sub">選擇月份後可以下載當月訊息</span>{% endif %}
+</form>
 <nav class="ctabs" aria-label="中心單位">
-  <a href="/admin/messages" class="ctab {{ 'on' if not current }}">全部 <span class="cnt">{{ tabs | sum(attribute='count') }}</span></a>
+  <a href="/admin/messages{{ '?month=' ~ month if month else '' }}" class="ctab {{ 'on' if not current }}">全部 <span class="cnt">{{ tabs | sum(attribute='count') }}</span></a>
   {% for t in tabs %}
-  <a href="/admin/messages?center={{ t.label | urlencode }}" class="ctab {{ 'on' if current and current.label == t.label }} {{ '' if t.active else 'off' }}"
+  <a href="/admin/messages?center={{ t.label | urlencode }}{{ mq }}" class="ctab {{ 'on' if current and current.label == t.label }} {{ '' if t.active else 'off' }}"
      title="{{ t.label }}{% if t.group_ids | length > 1 %}（{{ t.group_ids | length }} 個群組）{% endif %}">
     {% if t.unset %}<span class="dot" aria-label="尚未設定中心名稱"></span>{% endif %}{{ t.label }} <span class="cnt">{{ t.count }}</span>
   </a>
@@ -14,10 +26,11 @@
 
 <form class="filters" method="get" style="margin-top:12px">
   {% if current %}<input type="hidden" name="center" value="{{ current.label }}">{% endif %}
+  {% if month %}<input type="hidden" name="month" value="{{ month }}">{% endif %}
   <input type="search" name="q" value="{{ q }}" placeholder="{{ '在「' ~ current.label ~ '」中搜尋' if current else '搜尋所有中心的內容或發言者' }}" style="min-width:260px">
   <button>搜尋</button>
-  {% if q %}<a href="/admin/messages{{ '?center=' ~ (current.label | urlencode) if current else '' }}">清除搜尋</a>{% endif %}
-  <span class="sub">共 {{ total }} 則</span>
+  {% if q %}<a href="/admin/messages?{{ 'center=' ~ (current.label | urlencode) if current else '' }}{{ mq }}">清除搜尋</a>{% endif %}
+  <span class="sub">{{ (month[:4] ~ ' 年 ' ~ (month[5:] | int) ~ ' 月') if month else '' }}共 {{ total }} 則</span>
   {% if current %}<span style="margin-left:auto">{% for gid in current.group_ids %}<a href="/admin/groups/{{ gid }}">群組設定{% if current.group_ids | length > 1 %} {{ loop.index }}{% endif %} →</a> {% endfor %}</span>{% endif %}
 </form>
 
@@ -36,9 +49,9 @@
     <tr><th>時間</th>{% if not current or current.group_ids | length > 1 %}<th>中心／群組</th>{% endif %}<th>發言者</th><th>內容</th><th></th></tr>
     {% for m in msgs %}{% with show_group=(not current or current.group_ids | length > 1) %}{% include "_msgrow.html" %}{% endwith %}{% endfor %}
   </table>
-  {% set cq = ('center=' ~ (current.label | urlencode) ~ '&') if current else '' %}
+  {% set cq = ('center=' ~ (current.label | urlencode) ~ '&') if current else '' %}{% set cq = cq ~ (('month=' ~ month ~ '&') if month else '') %}
   <div class="pager">{% if page > 1 %}<a href="?{{ cq }}q={{ q | urlencode }}&page={{ page - 1 }}">← 較新</a>{% endif %}<span class="sub">第 {{ page }}／{{ pages }} 頁</span>{% if page < pages %}<a href="?{{ cq }}q={{ q | urlencode }}&page={{ page + 1 }}">較舊 →</a>{% endif %}</div>
-  {% elif tabs %}<div class="empty">{{ '沒有符合的訊息。' if q else '這個中心還沒有收集到訊息。' }}</div>
+  {% elif tabs %}<div class="empty">{{ '沒有符合的訊息。' if q else ('這個月沒有訊息。' if month else '這個中心還沒有收集到訊息。') }}</div>
   {% else %}<div class="empty">機器人還沒有加入任何群組。在 LINE 把機器人邀請進群組，這裡就會自動出現該中心的分頁。</div>{% endif %}
 </div>
 
