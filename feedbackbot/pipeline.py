@@ -680,6 +680,134 @@ def update_prompt(db: DB, systems: Systems, system_id: str, now: datetime) -> st
     return "\n".join(lines)
 
 
+# ====================================================================== 問題檢查報告（用最新程式比對所有未完成問題）
+
+
+def check_prompt(db: DB, systems: Systems, system_id: str, now: datetime,
+                 issues: list[dict] | None = None, feedback: list[dict] | None = None) -> str:
+    """給 Claude Code 的指令：git pull 最新程式，逐一判斷每個未完成問題是否已經解決。
+    issues／feedback 可以傳入已載入的資料，避免重複查資料庫。"""
+    from .db import CLOSED
+    open_issues = [i for i in (issues if issues is not None else db.all_issues())
+                   if i["status"] not in CLOSED and (i.get("system_id") or UNKNOWN) == system_id]
+    by_issue: dict[int, list[dict]] = {}
+    for f in (feedback if feedback is not None else db.all_feedback()):
+        if f.get("issue_id"):
+            by_issue.setdefault(f["issue_id"], []).append(f)
+    today = now.strftime("%Y-%m-%d")
+    lines = [
+        f"請幫我用這個專案（{systems.name(system_id)}）最新的程式，逐一檢查下面每個「客戶反映的問題」現在解決了沒有，",
+        f"寫成「問題檢查報告」，存成檔案 issue-check-{today}.md，放在專案根目錄（不要 commit 這個檔案，也不要修改任何程式）。",
+        "",
+        "要求：",
+        "1. 先執行 git pull 取得最新程式碼。「檢查版本」填目前 HEAD 的 commit（git rev-parse --short HEAD）。",
+        "2. 每個問題都要列出來，看相關的程式碼與 git log（commit 訊息有 #編號 的優先看），判斷「結果」：已解決／部分解決／未解決／無法判斷。",
+        "3. 只有在程式裡確實看得到修正時才判斷「已解決」，不確定就填「無法判斷」並在判斷依據說明還缺什麼。",
+        "4. 已解決的：「怎麼改的」用使用者（各單位行政、照服員等）看得懂的話寫，會直接寫進給客戶的公告；「在哪裡」寫使用者在系統哪裡看得到。",
+        "5. 「判斷依據」寫看了哪些檔案／commit、為什麼這樣判斷（給內部參考，不會給客戶看）。",
+        "",
+        "目前未解決的問題：",
+    ]
+    if not open_issues:
+        lines.append("（沒有）")
+    for i in open_issues:
+        lines.append(f"- #{i['id']} {i['title']}：{(i.get('summary') or '')[:120]}")
+        for f in by_issue.get(i["id"], [])[:3]:
+            lines.append(f"  - 客戶原話（{db.group_label(f['group_id'])}）：{(f.get('detail') or '')[:120]}")
+    lines += [
+        "",
+        "報告格式（照這個格式，標題和欄位名稱不要改）：",
+        "",
+        "```markdown",
+        fixreport.CHECK_HEADER,
+        f"- 系統：{system_id}",
+        "- 檢查版本：（HEAD 的 commit）",
+        f"- 日期：{today}",
+        "- 檢查者：",
+        "",
+    ]
+    for i in open_issues[:1] or [{"id": "編號", "title": "問題標題"}]:
+        lines += [f"## #{i['id']} {i['title']}", "- 結果：已解決／部分解決／未解決／無法判斷",
+                  "- 怎麼改的：（已解決才填，客戶看得懂的話）", "- 在哪裡：（已解決才填）",
+                  "- 判斷依據：（看了哪些檔案、commit）", "- commit：（相關的 commit，沒有就留空）", ""]
+    lines += ["## #下一個編號 ……", "```"]
+    return "\n".join(lines)
+
+
+@dataclass
+class CheckResult:
+    ok: bool
+    system_id: str = ""
+    version: str = ""
+    rows: list[dict] = field(default_factory=list)   # {"id","title","result","how","where","basis","commits","status","closed"}
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    resolved: list[int] = field(default_factory=list)
+    change_id: int | None = None
+
+
+def check_issue_check(db: DB, systems: Systems, md: str) -> CheckResult:
+    """解析問題檢查報告（不寫入）。"""
+    rep = fixreport.parse_check(md)
+    res = CheckResult(ok=False, version=rep.version, errors=list(rep.errors))
+    res.system_id = _match_system(systems, rep.system)
+    if not res.system_id:
+        res.errors.append(f"看不懂系統「{rep.system}」，請在「- 系統：」填系統代號（例如 {', '.join(systems.ids()[:3])}）")
+    seen = set()
+    for it in rep.items:
+        i = db.issue(it["id"])
+        if not i:
+            res.warnings.append(f"找不到問題 #{it['id']}，略過")
+            continue
+        if i["status"] == "merged":
+            i = db.issue(i.get("merged_into"))
+            if not i:
+                continue
+        if i["id"] in seen:
+            continue
+        seen.add(i["id"])
+        closed = i["status"] in ("resolved", "wontfix")
+        if closed and it["result"] == "resolved":
+            res.warnings.append(f"#{i['id']} 原本已經是「{STATUS_ZH.get(i['status'])}」，預設不勾選")
+        res.rows.append(dict(it, id=i["id"], title=i["title"], status=STATUS_ZH.get(i["status"], i["status"]),
+                             closed=closed))
+    res.ok = not res.errors
+    return res
+
+
+def apply_issue_check(db: DB, systems: Systems, md: str, now: datetime, author: str = "",
+                      resolve_ids: list[int] | None = None) -> CheckResult:
+    """套用問題檢查報告：每個問題記下檢查結果；勾選的「已解決」問題標記完成並記入修改紀錄。
+    resolve_ids=None 表示判斷已解決、而且還沒結案的問題全部標記完成。"""
+    res = check_issue_check(db, systems, md)
+    if not res.ok:
+        return res
+    chosen = ({x["id"] for x in res.rows if x["result"] == "resolved" and not x["closed"]}
+              if resolve_ids is None else set(resolve_ids))
+    label = fixreport.RESULTS
+    for x in res.rows:
+        info = {"result": x["result"], "basis": x["basis"], "version": res.version, "at": now.isoformat(),
+                "how": x["how"], "where": x["where"]}
+        db.update_issue(x["id"], now, code_check=json.dumps(info, ensure_ascii=False))
+        if x["id"] in chosen and x["result"] in ("resolved", "partial") and x["how"]:
+            if (db.issue(x["id"]).get("system_id") or UNKNOWN) != res.system_id:
+                db.update_issue(x["id"], now, system_id=res.system_id)
+            resolve_issue(db, x["id"], x["how"], x["where"], now, commits=x["commits"])
+            res.resolved.append(x["id"])
+        elif not x["closed"]:
+            note = f"🔍 最新程式檢查（{res.version or '最新版'}）：{label.get(x['result'])}"
+            db.add_issue_note(x["id"], author or "問題檢查", note + (f"。{x['basis']}" if x["basis"] else ""), now)
+    counts = {k: sum(1 for x in res.rows if x["result"] == k) for k in label}
+    title = (f"問題檢查報告 {res.version}（{len(res.rows)} 題：已解決 {counts['resolved']}、"
+             f"部分 {counts['partial']}、未解決 {counts['open']}、無法判斷 {counts['unknown']}）")
+    res.change_id = db.add_change({
+        "system_id": res.system_id, "issue_ids": res.resolved, "title": title, "kind": "check",
+        "date": now.strftime("%Y-%m-%d"), "author": author, "commits": [], "md": md.strip(),
+    }, now)
+    db.set_kv(f"last_check:{res.system_id}", json.dumps({"version": res.version, "at": now.isoformat()}))
+    return res
+
+
 def record_resolution(db: DB, issue_id: int, now: datetime, author: str = "") -> None:
     """手動標記完成（後台表單、/resolve）也記入系統修改紀錄。"""
     i = db.issue(issue_id)

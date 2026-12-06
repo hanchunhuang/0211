@@ -5,8 +5,37 @@
 <p class="sub">把 Markdown 貼在下面（或選擇 .md 檔），David 會自動判斷是哪一種：</p>
 <ul class="sub" style="margin-top:-6px">
   <li><strong># 修改回報</strong>：你處理完某幾個問題後的回報（問題頁的「問題說明」附有範本）。</li>
+  <li><strong># 問題檢查報告</strong>：用最新版程式逐一比對所有未完成的問題（到「問題」頁或「系統」頁複製「用最新程式比對問題」的指令）。</li>
   <li><strong># 系統更新報告</strong>：開發團隊改了程式後，由 Claude Code 依 git 紀錄整理的報告（到「系統」頁複製給 Claude Code 的指令）。</li>
 </ul>
+
+{% if chk %}
+<div class="card" style="margin-bottom:16px">
+  {% if chk.ok %}
+    <strong>✅ 問題檢查報告：{{ sysname(chk.system_id) }}{% if chk.version %}（版本 <code>{{ chk.version }}</code>）{% endif %}，共 {{ chk.rows | length }} 題</strong>
+  {% else %}
+    <strong style="color:var(--bad)">⚠️ 還不能套用，請修正：</strong>
+    <ul>{% for e in chk.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if chk.warnings %}<ul class="sub">{% for w in chk.warnings %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}
+  {% if chk.ok %}
+  <form method="post" action="/admin/checks/apply" style="margin-top:8px">
+    <input type="hidden" name="md" value="{{ md }}">
+    <p class="sub" style="margin:0 0 6px">勾選的問題會標記為「已完成」，接著就能在問題頁產生公告；其他問題只記下檢查結果（顯示在問題頁）。</p>
+    <div class="scroll"><table>
+      <tr><th>完成</th><th>問題</th><th>檢查結果</th><th>怎麼改的／判斷依據</th><th>目前</th></tr>
+      {% for x in chk.rows %}<tr>
+        <td>{% if x.how and x.result in ('resolved', 'partial') %}<input type="checkbox" name="resolve" value="{{ x.id }}" aria-label="#{{ x.id }} 標記完成" {{ 'checked' if x.result == 'resolved' and not x.closed }}>{% endif %}</td>
+        <td class="title-col"><a href="/admin/issues/{{ x.id }}">#{{ x.id }} {{ x.title }}</a></td>
+        <td class="nowrap"><span class="pill chk-{{ x.result }}">{{ RESULTS[x.result] }}</span></td>
+        <td class="msg">{% if x.how %}{{ x.how }}{% if x.where %}<div class="sub">在哪裡：{{ x.where }}</div>{% endif %}{% endif %}{% if x.basis %}<div class="sub">依據：{{ x.basis }}</div>{% endif %}</td>
+        <td class="nowrap sub">{{ x.status }}</td></tr>{% endfor %}
+    </table></div>
+    <button class="primary" style="margin-top:10px">確認套用</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
 
 {% if upd %}
 <div class="card" style="margin-bottom:16px">

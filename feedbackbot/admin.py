@@ -305,13 +305,14 @@ def build_router(get_bot: Callable) -> APIRouter:
     # ------------------------------------------------------------ 問題
     @r.get("/issues", response_class=HTMLResponse)
     def issues(request: Request, stage: str = "need", kind: str = "", group: str = "", system: str = "",
-               days: str = "30", scope: str = ""):
+               days: str = "30", scope: str = "", checked: int = 0):
         bot = get_bot()
         board = issue_board(bot.db, bot.systems, bot.now(), stage, kind, group, system, days, scope)
         here = str(request.url.path) + (f"?{request.url.query}" if request.url.query else "")
         return render(request, "issues.html", board=board, stage=board["stage"], kind=kind, group=group,
                       system=system, scope=scope, days=board["days"], groups=bot.db.groups(), label=bot.db.group_label, here=here,
-                      STAGES=STAGES)
+                      STAGES=STAGES, RESULTS=fixreport.RESULTS, checked=checked,
+                      check_systems=board["check_systems"])
 
     @r.get("/issues/{iid}", response_class=HTMLResponse)
     def issue_detail(request: Request, iid: int):
@@ -401,6 +402,9 @@ def build_router(get_bot: Callable) -> APIRouter:
     @r.post("/fixes/check", response_class=HTMLResponse)
     def fix_check(request: Request, md: str = Form(...)):
         bot = get_bot()
+        if fixreport.is_check_report(md):
+            return render(request, "fix_new.html", md=md, blank="", check=None, upd=None,
+                          chk=pipeline.check_issue_check(bot.db, bot.systems, md), RESULTS=fixreport.RESULTS)
         if fixreport.is_update_report(md):
             return render(request, "fix_new.html", md=md, blank="", check=None,
                           upd=pipeline.check_update_report(bot.db, bot.systems, md))
@@ -418,6 +422,18 @@ def build_router(get_bot: Callable) -> APIRouter:
         if not res.ok:
             raise HTTPException(400, "；".join(res.errors))
         return back(f"/admin/systems/{res.system_id}?applied={res.change_id}")
+
+    @r.post("/checks/apply")
+    async def check_apply(request: Request):
+        bot = get_bot()
+        form = await request.form()
+        md = str(form.get("md") or "")
+        ids = [int(x) for x in form.getlist("resolve") if str(x).isdigit()]
+        res = pipeline.apply_issue_check(bot.db, bot.systems, md, bot.now(),
+                                         unquote(request.cookies.get("fbot_author", "")), resolve_ids=ids)
+        if not res.ok:
+            raise HTTPException(400, "；".join(res.errors))
+        return back(f"/admin/issues?stage=all&system={res.system_id}&checked=1")
 
     @r.post("/fixes/apply")
     def fix_apply(request: Request, md: str = Form(...), author: str = Form("")):
@@ -450,6 +466,8 @@ def build_router(get_bot: Callable) -> APIRouter:
         open_issues = [i for i in db.open_issues() if (i.get("system_id") or "unknown") == sid]
         return render(request, "system.html", sid=sid, name=bot.systems.name(sid), changes=db.changes(sid),
                       update_prompt=pipeline.update_prompt(db, bot.systems, sid, bot.now()),
+                      check_prompt=pipeline.check_prompt(db, bot.systems, sid, bot.now()),
+                      last_check=json.loads(db.get_kv(f"last_check:{sid}") or "{}"),
                       last_commit=db.get_kv(f"last_update_commit:{sid}") or "",
                       last_update_at=db.get_kv(f"last_update_at:{sid}") or "",
                       open_issues=open_issues, applied=applied, summary=db.get_kv(f"system_summary:{sid}") or "",
@@ -874,6 +892,10 @@ def issue_board(db, systems, now: datetime, stage: str, kind: str, group: str, s
         else:
             r["stage"] = "todo"
         r["day"] = (r["last_at"] or r.get("created_at") or "")[:10]
+        try:
+            r["check"] = json.loads(r.get("code_check") or "null")
+        except ValueError:
+            r["check"] = None
         if since and r["day"] < since:
             continue
         counts[r["stage"]] += 1
@@ -897,4 +919,10 @@ def issue_board(db, systems, now: datetime, stage: str, kind: str, group: str, s
             label = d or "未知日期"
         day_list.append({"date": d, "label": label, "items": items,
                          "need": sum(1 for x in items if x["stage"] in ("todo", "doing", "fixed"))})
-    return {"stage": stage, "days": days, "counts": counts, "day_list": day_list, "total": len(out)}
+    check_systems = []
+    for sid, name in systems.options():
+        n = sum(1 for i in data.issues if i["status"] not in CLOSED and (i.get("system_id") or "unknown") == sid)
+        if n:
+            check_systems.append((sid, name, n))
+    return {"stage": stage, "days": days, "counts": counts, "day_list": day_list, "total": len(out),
+            "check_systems": check_systems}

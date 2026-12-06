@@ -72,6 +72,16 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
     {% for k, v in KIND_ZH.items() %}<option value="{{ k }}" {{ 'selected' if kind == k }}>{{ v }}</option>{% endfor %}</select>
   <button>篩選</button>
 </form>
+{% if checked %}<div class="card" style="margin-bottom:10px;border-color:var(--good)">✅ 問題檢查報告已套用：判斷已解決的問題已標記完成（在「待公告」可以產生公告），其他問題下方顯示 🔍 檢查結果。</div>{% endif %}
+{% if check_systems %}
+<details class="card" style="margin-bottom:10px;padding:10px 14px">
+  <summary><b>🔍 用最新程式比對問題</b> <span class="sub">讓 Claude Code 判斷哪些已解決、哪些還沒</span></summary>
+  <p class="sub" style="margin:6px 0">① 在該系統的資料夾執行 <code>claude</code>　② 貼上指令（會先 git pull 最新版）　③ 把產生的 <code>issue-check-日期.md</code> <a href="/admin/fixes/new">上傳</a>。不分群組，一次比對該系統所有未完成問題。</p>
+  <div class="acts">{% for sid, sname, n in check_systems %}
+    <a class="btn" href="/admin/systems/{{ sid }}#check">{{ sname | shortname }}（{{ n }} 題）→ 複製指令</a>{% endfor %}
+    <a class="btn" href="/admin/fixes/new">⬆ 上傳檢查報告</a></div>
+</details>
+{% endif %}
 <p class="sub" style="margin:0">流程：<b>待處理</b> →（📋 複製給 Claude 修改）→ <b>✅ 回報處理結果</b> → <b>待公告</b> → 📣 產生公告、發送到群組 → <b>已完成</b>。不需要處理的，勾選後按下方「🚫 勾選的都不處理」。</p>
 
 {% for d in board.day_list %}
@@ -86,6 +96,7 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
         <span class="pill st-{{ i.stage }}">{{ STAGES[i.stage] }}</span>
         <a class="title" href="/admin/issues/{{ i.id }}">#{{ i.id }} {{ i.title }}</a>
         <span class="meta">{{ sysname(i.system_id) | shortname }}・{{ KIND_ZH.get(i.kind, i.kind) }}・{% if i.n_groups >= 2 %}<b>共同 {{ i.n_groups }} 家</b>：{% endif %}{{ i.groups | join('、') }}{% if i.n_feedback > 1 %}・{{ i.n_feedback }} 則{% endif %}・{{ i.last_at | t }}{% if i.stage != 'todo' and i.status_at %}・狀態調整 {{ i.status_at | t }}{% endif %}</span>
+        {% if i.check and i.stage in ('todo', 'doing') %}<div class="meta"><span class="pill chk-{{ i.check.result }}">🔍 {{ RESULTS.get(i.check.result, '') }}</span> {{ i.check.at | t }}{% if i.check.version %} 版本 {{ i.check.version }}{% endif %}{% if i.check.basis %}：{{ i.check.basis | truncate(80) }}{% endif %}</div>{% endif %}
         {% if i.stage in ('fixed', 'announced') and i.resolution_note %}<div class="meta">怎麼改的：{{ i.resolution_note }}{% if i.resolution_location %}（{{ i.resolution_location }}）{% endif %}</div>{% endif %}
       </div>
       <div class="acts">

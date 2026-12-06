@@ -259,3 +259,109 @@ def parse_update(text: str) -> ParsedUpdate:
         if not it["desc"]:
             rep.errors.append(f"第 {n} 項「{it['title']}」沒有寫「說明」")
     return rep
+
+
+# ====================================================================== 問題檢查報告
+# 不看是哪個群組、也不管上次同步到哪裡：git pull 最新程式後，逐一比對所有未完成的問題，
+# 判斷「已解決／部分解決／未解決」，由 Claude Code 寫成這份報告上傳給 David：
+#
+#     # 問題檢查報告
+#     - 系統：daycare
+#     - 檢查版本：825b011a
+#     - 日期：2026-12-06
+#     - 檢查者：Eva
+#
+#     ## #12 無生命徵象紀錄的服務紀錄仍可申報上傳
+#     - 結果：已解決
+#     - 怎麼改的：沒有生命徵象的服務紀錄，上傳前會擋下並提示
+#     - 在哪裡：服務紀錄 → 申報上傳
+#     - 判斷依據：app/Services/UploadService.php 已檢查 vital_signs
+#     - commit：abc1234
+
+CHECK_HEADER = "# 問題檢查報告"
+RESULTS = {"resolved": "已解決", "partial": "部分解決", "open": "未解決", "unknown": "無法判斷"}
+
+
+@dataclass
+class ParsedCheck:
+    system: str = ""
+    version: str = ""
+    date: str = ""
+    author: str = ""
+    items: list[dict] = field(default_factory=list)   # {"id","title","result","how","where","basis","commits"}
+    errors: list[str] = field(default_factory=list)
+
+
+def is_check_report(text: str) -> bool:
+    return (text or "").lstrip().startswith(CHECK_HEADER)
+
+
+def _result(v: str) -> str:
+    v = (v or "").strip()
+    if v.startswith("部分"):
+        return "partial"
+    if v.startswith(("未解決", "未處理", "沒有", "尚未", "未修")):
+        return "open"
+    if v.startswith(("已解決", "已修", "解決", "已完成", "完成")):
+        return "resolved"
+    return "unknown"
+
+
+def parse_check(text: str) -> ParsedCheck:
+    rep = ParsedCheck()
+    if not is_check_report(text):
+        rep.errors.append(f"第一行要是「{CHECK_HEADER}」")
+        return rep
+    item: dict | None = None
+    last_key: str | None = None
+    keys = {"結果": "result", "狀態": "result", "怎麼改的": "how", "怎麼改": "how", "在哪裡": "where", "位置": "where",
+            "判斷依據": "basis", "說明": "basis", "原因": "basis", "commit": "commits", "Commit": "commits"}
+    for raw in text.splitlines()[1:]:
+        line = raw.rstrip()
+        h = re.match(r"^#{2,4}\s+#?(\d+)\b\s*(.*)$", line)
+        if h:
+            item = {"id": int(h.group(1)), "title": h.group(2).strip(), "result": "unknown", "how": "", "where": "",
+                    "basis": "", "commits": []}
+            rep.items.append(item)
+            last_key = None
+            continue
+        if re.match(r"^#{2,4}\s", line):
+            item, last_key = None, None
+            continue
+        kv = _key_value(line)
+        if item is None:
+            if kv:
+                k, v = kv
+                if k == "系統":
+                    rep.system = v
+                elif k in ("檢查版本", "版本") or k.lower().startswith("commit"):
+                    rep.version = v
+                elif k == "日期":
+                    rep.date = v
+                elif k in ("檢查者", "整理者", "修改者"):
+                    rep.author = v
+            continue
+        if kv and kv[0] in keys:
+            key, v = keys[kv[0]], kv[1]
+            if key == "result":
+                item["result"] = _result(v)
+            elif key == "commits":
+                item["commits"] += [x for x in re.split(r"[,\s，、]+", v) if x and not x.startswith("（")]
+            else:
+                item[key] = v
+            last_key = key if key in ("how", "where", "basis") else None
+        elif kv and len(kv[0]) <= 8:
+            last_key = None          # 其他欄位（例如「技術說明」）不接到前一個欄位
+        elif last_key and line.strip():
+            item[last_key] = (item[last_key] + "\n" + re.sub(r"^\s*[-*]\s*", "", line).strip()).strip()
+    placeholder = re.compile(r"^（[^）]*）$")
+    for it in rep.items:
+        for k in ("how", "where", "basis"):
+            if placeholder.match(it[k]):
+                it[k] = ""
+    if not rep.items:
+        rep.errors.append("沒有找到任何問題（「## #12 標題」）")
+    for it in rep.items:
+        if it["result"] == "resolved" and not it["how"]:
+            rep.errors.append(f"#{it['id']} 判斷已解決，但沒有寫「怎麼改的」")
+    return rep

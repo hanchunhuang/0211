@@ -1040,3 +1040,56 @@ def test_issue_board_bulk_wontfix(env):
     assert r.headers["location"] == "/admin/issues?stage=need"
     assert bot.db.issue(b)["status"] == "wontfix" and bot.db.issue(a)["status"] == "resolved"
     assert client.post("/admin/issues/bulk", data={"ids": [b], "action": "wontfix"}).status_code == 403   # 跨站擋下
+
+
+def test_issue_check_report_from_latest_code(env):
+    """用最新程式比對問題：複製指令 → Claude Code 產生問題檢查報告 → 上傳後已解決的標記完成、其他顯示檢查結果。"""
+    from feedbackbot import fixreport
+    bot, line, client = env
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"), text_ev(GA, "U3", "可以加庫存提醒嗎"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    bot.now = lambda: datetime(2026, 11, 22, 10, 0, tzinfo=TZ)
+    export, stock = issue_by_title(bot, "匯出缺出貨日期"), issue_by_title(bot, "低庫存提醒")
+    sid = export["system_id"]
+    prompt = pipeline.check_prompt(bot.db, bot.systems, sid, bot.now())
+    assert "git pull" in prompt and fixreport.CHECK_HEADER in prompt and f"#{export['id']}" in prompt
+    assert "客戶原話" in prompt
+    bot.s.admin_web_password = "pw"
+    origin = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=origin)
+    assert "用最新程式比對問題" in client.get("/admin/issues").text
+    assert "複製比對指令" in client.get(f"/admin/systems/{sid}").text
+    md = f"""# 問題檢查報告
+- 系統：{sid}
+- 檢查版本：9f3e21a
+- 日期：2026-11-22
+
+## #{export['id']} 匯出缺出貨日期
+- 結果：已解決
+- 怎麼改的：匯出 Excel 多了出貨日期欄位
+- 在哪裡：訂單管理 → 匯出 Excel
+- 判斷依據：OrderExport.php 已加欄位
+- commit：9f3e21a
+
+## #{stock['id']} 低庫存提醒
+- 結果：未解決
+- 判斷依據：找不到庫存提醒相關程式
+"""
+    page = client.post("/admin/fixes/check", data={"md": md}, headers=origin).text
+    assert "問題檢查報告" in page and "確認套用" in page and "未解決" in page
+    r = client.post("/admin/checks/apply", data={"md": md, "resolve": [export["id"]]}, headers=origin,
+                    follow_redirects=False)
+    assert r.status_code == 303 and "checked=1" in r.headers["location"]
+    assert bot.db.issue(export["id"])["status"] == "resolved"
+    assert bot.db.issue(export["id"])["resolution_location"] == "訂單管理 → 匯出 Excel"
+    assert bot.db.issue(stock["id"])["status"] not in ("resolved", "wontfix")
+    assert "找不到庫存提醒" in bot.db.issue(stock["id"])["notes"]
+    board = client.get("/admin/issues").text
+    assert "🔍 未解決" in board and "產生群組公告" in board          # 已解決的進入待公告，可以回覆群組
+    assert any(c.get("kind") == "check" for c in bot.db.changes(sid))
+    # 判斷已解決卻沒寫怎麼改的 → 擋下
+    bad = md.replace("- 怎麼改的：匯出 Excel 多了出貨日期欄位\n", "")
+    assert not pipeline.check_issue_check(bot.db, bot.systems, bad).ok
+    # LINE 私訊貼上也可以
+    post(client, text_ev(None, ADMIN, md.replace("已解決", "未解決", 1)))
+    assert "問題檢查報告" in line.replies[-1]
