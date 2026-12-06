@@ -1,36 +1,154 @@
 {% extends "base.html" %}
 {% block title %}問題｜回饋後台{% endblock %}
 {% block body %}
+<style>
+.stages { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.stages a { padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-2); font-size: 14px; white-space: nowrap; }
+.stages a b { font-variant-numeric: tabular-nums; margin-left: 4px; }
+.stages a.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.stages a:hover { text-decoration: none; }
+.day { margin: 22px 0 8px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.day h2 { margin: 0; font-size: 17px; }
+.items { padding: 0; }
+.item { padding: 12px 16px; border-bottom: 1px solid var(--grid); }
+.item:last-child { border-bottom: 0; }
+.item .top { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.item .title { font-weight: 600; word-break: break-word; }
+.item .meta { margin-top: 2px; }
+.acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
+.acts form { margin: 0; }
+.acts button, .acts a.btn { font-size: 13px; padding: 4px 10px; }
+a.btn { display: inline-block; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--surface); }
+a.btn:hover { text-decoration: none; background: var(--muted-soft); }
+button.danger { color: var(--bad); }
+.pill.st-todo { background: var(--bad-soft); color: var(--bad); }
+.pill.st-doing { background: var(--warn-soft); color: var(--warn); }
+.pill.st-fixed { background: var(--accent-soft); color: var(--accent); }
+.pill.st-announced { background: var(--good-soft); color: var(--good); }
+details.box { margin-top: 8px; }
+details.box > summary { display: none; }
+details.box > div { border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--bg); }
+.box label { display: block; font-size: 13px; color: var(--text-2); margin: 6px 0 2px; }
+.box input[type=text] { width: 100%; }
+.draft { border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-top: 8px; background: var(--bg); }
+.draft .msg { font-size: 14px; }
+.copied { color: var(--good); font-size: 13px; }
+</style>
+
 <h1>問題</h1>
+<div class="stages" role="tablist">
+  {% for k, v in STAGES.items() %}
+  <a href="?stage={{ k }}&days={{ days }}&system={{ system }}&group={{ group }}&kind={{ kind }}&scope={{ scope }}" class="{{ 'on' if stage == k }}">{{ v }}<b>{{ board.counts[k] }}</b></a>
+  {% endfor %}
+</div>
 <form class="filters" method="get">
-  <select name="status" aria-label="狀態">
-    <option value="open" {{ 'selected' if status == 'open' }}>未完成（全部）</option>
-    {% for k, v in STATUS_ZH.items() %}{% set val = 'status_open' if k == 'open' else k %}<option value="{{ val }}" {{ 'selected' if status == val }}>{{ v }}</option>{% endfor %}
-    <option value="all" {{ 'selected' if status == 'all' }}>全部</option>
-  </select>
-  <select name="scope" aria-label="範圍"><option value="">共同＋單一</option>
-    <option value="common" {{ 'selected' if scope == 'common' }}>共同問題</option>
-    <option value="single" {{ 'selected' if scope == 'single' }}>單一中心</option></select>
+  <input type="hidden" name="stage" value="{{ stage }}">
+  <select name="days" aria-label="期間">
+    <option value="7" {{ 'selected' if days == '7' }}>最近 7 天</option>
+    <option value="30" {{ 'selected' if days == '30' }}>最近 30 天</option>
+    <option value="all" {{ 'selected' if days == 'all' }}>全部日期</option></select>
   <select name="system" aria-label="系統"><option value="">全部系統</option>
     {% for sid, sname in sys_options %}<option value="{{ sid }}" {{ 'selected' if system == sid }}>{{ sname | shortname }}</option>{% endfor %}
     <option value="unknown" {{ 'selected' if system == 'unknown' }}>未分類</option></select>
+  <select name="group" aria-label="單位"><option value="">全部單位</option>
+    {% for g in groups %}<option value="{{ g.id }}" {{ 'selected' if g.id == group }}>{{ label(g.id) }}</option>{% endfor %}</select>
+  <select name="scope" aria-label="範圍"><option value="">共同＋單一</option>
+    <option value="common" {{ 'selected' if scope == 'common' }}>共同問題</option>
+    <option value="single" {{ 'selected' if scope == 'single' }}>單一單位</option></select>
   <select name="kind" aria-label="類型"><option value="">全部類型</option>
     {% for k, v in KIND_ZH.items() %}<option value="{{ k }}" {{ 'selected' if kind == k }}>{{ v }}</option>{% endfor %}</select>
-  <select name="group" aria-label="群組"><option value="">全部群組</option>
-    {% for g in groups %}<option value="{{ g.id }}" {{ 'selected' if g.id == group }}>{{ label(g.id) }}</option>{% endfor %}</select>
-  <button>篩選</button><span class="sub">{{ rows | length }} 筆</span>
+  <button>篩選</button>
 </form>
-<div class="card scroll">
-  {% if rows %}<table>
-    <tr><th>#</th><th>系統</th><th>問題</th><th>類型</th><th>狀態</th><th>狀態調整</th><th>反映的單位</th><th class="n">回饋數</th><th>最近回報</th></tr>
-    {% for i in rows %}
-    <tr><td>{{ i.id }}</td><td class="nowrap sub" title="{{ sysname(i.system_id) }}">{{ sysname(i.system_id) | shortname }}</td><td class="title-col"><a href="/admin/issues/{{ i.id }}">{{ i.title }}</a>{% if i.module %}<div class="sub">{{ i.module }}</div>{% endif %}</td>
-      <td style="white-space:nowrap">{{ KIND_ZH.get(i.kind, i.kind) }}</td>
-      <td><span class="pill {{ i.status }}">{{ STATUS_ZH.get(i.status) }}</span></td>
-      <td class="sub nowrap">{{ i.status_at | t }}</td>
-      <td class="title-col">{% if i.n_groups >= 2 %}<span class="pill common">共同 {{ i.n_groups }} 家</span> {% endif %}<span class="sub">{{ i.groups | join('、') }}</span></td>
-      <td class="n">{{ i.n_feedback }}</td><td class="sub nowrap">{{ i.last_at | t }}</td></tr>
+<p class="sub" style="margin:0">流程：<b>待處理</b> →（📋 複製給 Claude 修改）→ <b>✅ 回報處理結果</b> → <b>待公告</b> → 📣 產生公告、發送到群組 → <b>已完成</b>。用不到的按 🚫 不處理。</p>
+
+{% for d in board.day_list %}
+<div class="day"><h2>{{ d.label }}</h2><span class="sub">{{ d['items'] | length }} 個問題{% if d.need %}・需要處理 {{ d.need }}{% endif %}</span></div>
+<div class="card items">
+  {% for i in d['items'] %}
+  <div class="item" id="i{{ i.id }}">
+    <div class="top">
+      <span class="pill st-{{ i.stage }}">{{ STAGES[i.stage] }}</span>
+      <a class="title" href="/admin/issues/{{ i.id }}">#{{ i.id }} {{ i.title }}</a>
+    </div>
+    <div class="meta sub">
+      {{ sysname(i.system_id) | shortname }}・{{ KIND_ZH.get(i.kind, i.kind) }}・
+      {% if i.n_groups >= 2 %}<span class="pill common">共同 {{ i.n_groups }} 家</span> {% endif %}{{ i.groups | join('、') }}・{{ i.n_feedback }} 則回饋・最近 {{ i.last_at | t }}{% if i.stage != 'todo' and i.status_at %}・狀態調整 {{ i.status_at | t }}{% endif %}
+      {% if i.stage in ('fixed', 'announced') and i.resolution_note %}<div class="quote" style="margin-top:4px">怎麼改的：{{ i.resolution_note }}{% if i.resolution_location %}（{{ i.resolution_location }}）{% endif %}</div>{% endif %}
+    </div>
+
+    <div class="acts">
+      {% if i.stage in ('todo', 'doing') %}
+        <button type="button" class="primary" onclick="copyBrief({{ i.id }}, this)">📋 複製給 Claude</button>
+        <button type="button" onclick="toggleBox('r{{ i.id }}')">✅ 回報處理結果</button>
+        {% if i.stage == 'todo' %}
+        <form method="post" action="/admin/issues/{{ i.id }}/status"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
+          <button name="action" value="start">🔧 處理中</button></form>
+        {% endif %}
+        <form method="post" action="/admin/issues/{{ i.id }}/status" onsubmit="return confirm('#{{ i.id }} 標記為不處理？')"><input type="hidden" name="next" value="{{ here }}">
+          <button name="action" value="wontfix" class="danger">🚫 不處理</button></form>
+        <span class="copied" id="c{{ i.id }}" hidden>已複製，貼到 Claude Code 即可</span>
+        <textarea id="b{{ i.id }}" hidden readonly>{{ i.brief }}</textarea>
+      {% elif i.stage == 'fixed' %}
+        {% if not i.drafts %}
+        <form method="post" action="/admin/issues/{{ i.id }}/announce"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
+          <button class="primary">📣 產生群組公告</button></form>
+        {% endif %}
+        <form method="post" action="/admin/issues/{{ i.id }}/status" onsubmit="return confirm('改回待處理？')"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
+          <button name="action" value="reopen">↩ 改回待處理</button></form>
+      {% elif i.stage == 'announced' %}
+        <span class="sub">✓ {% if i.sent_groups %}已公告：{{ i.sent_groups | join('、') }}{% else %}已完成（不需公告）{% endif %}</span>
+      {% elif i.stage == 'wontfix' %}
+        <form method="post" action="/admin/issues/{{ i.id }}/status"><input type="hidden" name="next" value="{{ here }}">
+          <button name="action" value="reopen">↩ 改回待處理</button></form>
+      {% endif %}
+    </div>
+
+    {% if i.stage in ('todo', 'doing') %}
+    <details class="box" id="r{{ i.id }}"><summary>回報</summary><div>
+      <form method="post" action="/admin/issues/{{ i.id }}/resolve">
+        <input type="hidden" name="next" value="{{ here }}">
+        <label for="n{{ i.id }}">怎麼改的（客戶看得懂的話，會寫進公告）</label>
+        <textarea id="n{{ i.id }}" name="note" required></textarea>
+        <label for="l{{ i.id }}">在哪裡（例如：訂單管理 → 匯出 Excel）</label>
+        <input type="text" id="l{{ i.id }}" name="location">
+        <div class="acts"><button class="primary">標記完成</button>
+          <a class="btn" href="/admin/fixes/new?issues={{ i.id }}">或貼上 Claude 給的「# 修改回報」</a></div>
+      </form>
+    </div></details>
+    {% endif %}
+
+    {% for a in i.drafts %}
+    <div class="draft">
+      <div class="sub">要發給「{{ label(a.group_id) }}」的公告{% if a.status == 'failed' %}（上次發送失敗）{% endif %}</div>
+      <div class="msg">{{ a.text }}</div>
+      <div class="acts">
+        <form method="post" action="/admin/announcements/{{ a.id }}/approve" onsubmit="return confirm('發送到「{{ label(a.group_id) }}」群組？')"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
+          <button class="primary">📤 發送到群組</button></form>
+        <form method="post" action="/admin/announcements/{{ a.id }}/skip"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
+          <button>略過（不公告）</button></form>
+        <a class="btn" href="/admin/announcements">修改文字</a>
+      </div>
+    </div>
     {% endfor %}
-  </table>{% else %}<div class="empty">沒有符合的問題。</div>{% endif %}
+  </div>
+  {% endfor %}
 </div>
+{% else %}
+<div class="card" style="margin-top:16px"><div class="empty">這個條件下沒有問題。{% if stage == 'need' %}🎉 都處理完了！{% endif %}</div></div>
+{% endfor %}
+
+<script>
+function toggleBox(id) { var d = document.getElementById(id); d.open = !d.open; if (d.open) d.querySelector('textarea').focus(); }
+function copyBrief(id, btn) {
+  var t = document.getElementById('b' + id).value;
+  var done = function () { var c = document.getElementById('c' + id); c.hidden = false; setTimeout(function () { c.hidden = true; }, 4000); };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(t).then(done, function () { fallback(t); done(); });
+  } else { fallback(t); done(); }
+}
+function fallback(t) {
+  var ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} ta.remove();
+}
+</script>
 {% endblock %}

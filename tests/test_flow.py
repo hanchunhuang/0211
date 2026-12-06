@@ -673,10 +673,15 @@ def test_issue_status_filter(env):
     bot.db.update_issue(stock["id"], datetime(2026, 11, 22, tzinfo=TZ), status="open")
     bot.s.admin_web_password = "pw"
     client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
-    all_open = client.get("/admin/issues?status=open").text
-    only_open = client.get("/admin/issues?status=status_open").text
-    assert "匯出缺出貨日期" in all_open and "低庫存提醒" in all_open
-    assert "低庫存提醒" in only_open and "匯出缺出貨日期" not in only_open
+    export = issue_by_title(bot, "匯出缺出貨日期")
+    bot.db.update_issue(export["id"], datetime(2026, 11, 22, tzinfo=TZ), status="in_progress")
+    bot.now = lambda: datetime(2026, 11, 22, 10, 0, tzinfo=TZ)
+    need = client.get("/admin/issues").text                         # 預設：需要處理
+    todo = client.get("/admin/issues?stage=todo").text
+    doing = client.get("/admin/issues?stage=doing").text
+    assert "匯出缺出貨日期" in need and "低庫存提醒" in need
+    assert "低庫存提醒" in todo and "匯出缺出貨日期" not in todo
+    assert "匯出缺出貨日期" in doing and "低庫存提醒" not in doing
 
 
 def test_fix_report_flow(env, monkeypatch):
@@ -777,11 +782,11 @@ def test_skipped_announcement_is_not_proposed_again(env):
     pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
     iid = issue_by_title(bot, "匯出缺出貨日期")["id"]
     pipeline.resolve_issue(bot.db, iid, "匯出加上出貨日期", "訂單 → 匯出", datetime(2026, 11, 22, tzinfo=TZ))
-    # 同一天重新產生：舊草稿被取代，不算略過
-    pipeline.prepare_announcements(bot.db, bot.llm, bot.s, datetime(2026, 11, 23, 9, 0, tzinfo=TZ))
-    ann = pipeline.prepare_announcements(bot.db, bot.llm, bot.s, datetime(2026, 11, 23, 9, 5, tzinfo=TZ))
+    # 已有待發草稿 → 再跑一次不會重複產生
+    ann = pipeline.prepare_announcements(bot.db, bot.llm, bot.s, datetime(2026, 11, 23, 9, 0, tzinfo=TZ))
     assert len(ann.draft_ids) == 1
-    assert any(a["status"] == "replaced" for a in bot.db.announcements())
+    assert pipeline.prepare_announcements(bot.db, bot.llm, bot.s, datetime(2026, 11, 23, 9, 5, tzinfo=TZ)).draft_ids == []
+    assert len(bot.db.drafts()) == 1
     # 管理者略過 → 隔天不再產生
     post(client, text_ev(None, ADMIN, f"/skip {ann.draft_ids[0]}"))
     assert "不會再" in line.replies[-1]
@@ -970,3 +975,48 @@ def test_messages_by_month_and_csv(env):
     csv_a = client.get("/admin/messages.csv?month=2026-11&center=甲").content.decode("utf-8-sig")
     assert "十一月的訊息" in csv_a and "乙的" not in csv_a
     assert client.get("/admin/messages.csv").status_code == 400
+
+
+def test_issue_board_by_date_with_quick_actions(env, monkeypatch):
+    """問題頁：依日期分組、階段計數；一鍵不處理、複製給 Claude、回報結果、產生公告並發送到群組。"""
+    bot, line, client = env
+    ts = int(datetime(2026, 11, 21, 9, 0, tzinfo=TZ).timestamp() * 1000)
+    post(client, {"type": "join", "timestamp": ts, "source": {"type": "group", "groupId": GA}})
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"))
+    post(client, text_ev(GA, "U1", "希望有低庫存提醒"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    bot.now = lambda: datetime(2026, 11, 22, 10, 0, tzinfo=TZ)
+    issues = [i for i in bot.db.all_issues() if i["status"] != "merged"]
+    assert len(issues) >= 2
+    a, b = issues[0]["id"], issues[1]["id"]
+    bot.s.admin_web_password = "pw"
+    origin = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=origin)
+    html = client.get("/admin/issues").text
+    assert "需要處理" in html and "11/21" in html and "複製給 Claude" in html
+    assert "# 修改回報" in html                    # 給 Claude 的說明（含回報範本）已放在頁面上
+    # 一鍵不處理，回到列表
+    r = client.post(f"/admin/issues/{b}/status", data={"action": "wontfix", "next": "/admin/issues?stage=need"},
+                    headers=origin, follow_redirects=False)
+    assert r.headers["location"] == "/admin/issues?stage=need" and bot.db.issue(b)["status"] == "wontfix"
+    # 回報處理結果 → 待公告
+    client.post(f"/admin/issues/{a}/resolve", data={"note": "匯出加上出貨日期", "location": "訂單 → 匯出",
+                                                     "next": "/admin/issues"}, headers=origin)
+    assert bot.db.issue(a)["status"] == "resolved"
+    html = client.get("/admin/issues?stage=fixed").text
+    assert "產生群組公告" in html and f"#{a} " in html
+    # 不接受站外網址
+    r = client.post(f"/admin/issues/{a}/announce", data={"next": "https://evil.example"}, headers=origin,
+                    follow_redirects=False)
+    assert r.headers["location"] == "/admin"
+    drafts = [d for d in bot.db.drafts() if a in json.loads(d["issue_ids"])]
+    assert len(drafts) == 1
+    client.post(f"/admin/issues/{a}/announce", headers=origin)     # 重按不會重複產生
+    assert len([d for d in bot.db.drafts() if a in json.loads(d["issue_ids"])]) == 1
+    assert "發送到群組" in client.get("/admin/issues?stage=fixed").text
+    client.post(f"/admin/announcements/{drafts[0]['id']}/approve", data={"next": "/admin/issues"}, headers=origin)
+    assert bot.db.announcement(drafts[0]["id"])["status"] == "sent"
+    html = client.get("/admin/issues?stage=announced").text
+    assert "已公告" in html and f"#{a} " in html
+    html = client.get("/admin/issues?stage=wontfix").text
+    assert f"#{b} " in html

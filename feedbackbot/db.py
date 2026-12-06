@@ -313,11 +313,15 @@ class DB:
                 ids.update(json.loads(a["issue_ids"]))
         return ids
 
-    def add_announcement(self, group_id: str, for_date: str, text: str, issue_ids: list[int], now: datetime) -> int:
-        # 同一天同群組只保留最新一份草稿
+    def pending_issue_ids(self, group_id: str) -> set[int]:
+        """已經有待發草稿（還沒發送、也沒略過）的問題，不要重複產生草稿。"""
+        ids: set[int] = set()
         for a in self.s.find("announcements", [("group_id", "==", group_id)]):
-            if a["for_date"] == for_date and a["status"] == "draft":
-                self.s.update("announcements", a["id"], {"status": "replaced"})  # 被新草稿取代
+            if a["status"] in ("draft", "failed"):
+                ids.update(json.loads(a["issue_ids"]))
+        return ids
+
+    def add_announcement(self, group_id: str, for_date: str, text: str, issue_ids: list[int], now: datetime) -> int:
         aid = self.s.next_id("announcements")
         self.s.set("announcements", aid, {
             "id": aid, "group_id": group_id, "for_date": for_date, "text": text,

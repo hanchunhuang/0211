@@ -872,7 +872,7 @@ def prepare_announcements(db: DB, llm: LLM, settings: Settings, now: datetime | 
         for g in db.groups(active_only=True):
             if g.get("excluded") or g.get("summary_only"):
                 continue  # 「不收集」「只歸納不分析」的群組不發修正公告
-            done = db.announced_issue_ids(g["id"])
+            done = db.announced_issue_ids(g["id"]) | db.pending_issue_ids(g["id"])   # 已發送／略過／已有待發草稿
             todo = [i for i in db.issues_for_group(g["id"]) if i["status"] == "resolved" and i["id"] not in done]
             if not todo:
                 continue
@@ -927,6 +927,35 @@ def _admin_announce_summary(db: DB, res: AnnounceResult, auto_push: bool, base_u
     parts.append(f"預覽全文：{base_url}/admin/announcements" if base_url else "預覽全文：私訊 /preview 或到後台「公告」頁")
     parts.append("將自動推播。" if auto_push else "發送：/approve（全部）或 /approve 草稿編號；不發：/skip 草稿編號")
     return "\n".join(parts)
+
+
+def announcement_groups(db: DB, issue_id: int) -> list[dict]:
+    """這個問題要發公告的群組：提出過這個問題、機器人還在、而且不是「不收集／只歸納」的群組。"""
+    out = []
+    for gid in db.issue_groups(issue_id):
+        g = db.group(gid)
+        if g and g.get("active") and not g.get("excluded") and not g.get("summary_only"):
+            out.append(g)
+    return out
+
+
+def announce_issue(db: DB, llm: LLM, systems: Systems, issue_id: int, now: datetime) -> list[int]:
+    """立即替這個問題產生公告草稿（每個相關群組一則）。已發送、已略過或已有草稿的群組不會重複產生。"""
+    i = db.issue(issue_id)
+    if not i or i["status"] != "resolved":
+        return []
+    drafts = []
+    for g in announcement_groups(db, issue_id):
+        if issue_id in (db.announced_issue_ids(g["id"]) | db.pending_issue_ids(g["id"])):
+            continue
+        mine = [f for f in db.issue_feedback(issue_id) if f["group_id"] == g["id"]]
+        text = llm.announcement(db.group_label(g["id"]), [{
+            "system": systems.name(i.get("system_id")), "problem": i["title"],
+            "what_users_said": [{"reporter": f["reporter"], "detail": f["detail"]} for f in mine],
+            "how_fixed": i.get("resolution_note"), "where": i.get("resolution_location"),
+        }])
+        drafts.append(db.add_announcement(g["id"], now.strftime("%Y-%m-%d"), text, [issue_id], now))
+    return drafts
 
 
 def send_announcements(db: DB, line, now: datetime, ids: list[int] | None = None) -> list[tuple[int, str]]:

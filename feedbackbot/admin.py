@@ -304,12 +304,14 @@ def build_router(get_bot: Callable) -> APIRouter:
 
     # ------------------------------------------------------------ 問題
     @r.get("/issues", response_class=HTMLResponse)
-    def issues(request: Request, status: str = "open", kind: str = "", scope: str = "", group: str = "",
-               system: str = ""):
-        db = get_bot().db
-        rows = issue_list(Snapshot(db), db, status, kind, scope, group, system)
-        return render(request, "issues.html", rows=rows, status=status, kind=kind, scope=scope, group=group, system=system,
-                      groups=db.groups(), label=db.group_label)
+    def issues(request: Request, stage: str = "need", kind: str = "", group: str = "", system: str = "",
+               days: str = "30", scope: str = ""):
+        bot = get_bot()
+        board = issue_board(bot.db, bot.systems, bot.now(), stage, kind, group, system, days, scope)
+        here = str(request.url.path) + (f"?{request.url.query}" if request.url.query else "")
+        return render(request, "issues.html", board=board, stage=board["stage"], kind=kind, group=group,
+                      system=system, scope=scope, days=board["days"], groups=bot.db.groups(), label=bot.db.group_label, here=here,
+                      STAGES=STAGES)
 
     @r.get("/issues/{iid}", response_class=HTMLResponse)
     def issue_detail(request: Request, iid: int):
@@ -529,14 +531,26 @@ def build_router(get_bot: Callable) -> APIRouter:
         return back(f"/admin/issues/{iid}")
 
     @r.post("/issues/{iid}/resolve")
-    def issue_resolve(request: Request, iid: int, note: str = Form(...), location: str = Form("")):
+    def issue_resolve(request: Request, iid: int, note: str = Form(...), location: str = Form(""),
+                      next: str = Form("")):
         bot = get_bot()
+        if not bot.db.issue(iid):
+            raise HTTPException(404)
         pipeline.resolve_issue(bot.db, iid, note.strip(), location.strip(), bot.now())
         pipeline.record_resolution(bot.db, iid, bot.now(), unquote(request.cookies.get("fbot_author", "")))
-        return back(f"/admin/issues/{iid}")
+        return back(_safe_next(next) if next else f"/admin/issues/{iid}")
+
+    @r.post("/issues/{iid}/announce")
+    def issue_announce(iid: int, next: str = Form("")):
+        """立即替這個問題產生公告草稿（會使用少量 AI 額度）。"""
+        bot = get_bot()
+        if not bot.db.issue(iid):
+            raise HTTPException(404)
+        pipeline.announce_issue(bot.db, bot.llm, bot.systems, iid, bot.now())
+        return back(_safe_next(next) if next else f"/admin/issues/{iid}")
 
     @r.post("/issues/{iid}/status")
-    def issue_status(iid: int, action: str = Form(...), note: str = Form("")):
+    def issue_status(iid: int, action: str = Form(...), note: str = Form(""), next: str = Form("")):
         bot = get_bot()
         if not bot.db.issue(iid):
             raise HTTPException(404)
@@ -546,7 +560,7 @@ def build_router(get_bot: Callable) -> APIRouter:
             bot.db.update_issue(iid, bot.now(), status="in_progress")
         elif action == "wontfix":
             pipeline.resolve_issue(bot.db, iid, note.strip(), "", bot.now(), status="wontfix")
-        return back(f"/admin/issues/{iid}")
+        return back(_safe_next(next) if next else f"/admin/issues/{iid}")
 
     # ------------------------------------------------------------ 公告
     @r.get("/announcements", response_class=HTMLResponse)
@@ -555,7 +569,7 @@ def build_router(get_bot: Callable) -> APIRouter:
         return render(request, "announcements.html", rows=db.announcements()[:200], label=db.group_label)
 
     @r.post("/announcements/{aid}/{action}")
-    def announcement_action(aid: int, action: str):
+    def announcement_action(aid: int, action: str, next: str = Form("")):
         bot = get_bot()
         if action == "approve":
             pipeline.send_announcements(bot.db, bot.line, bot.now(), [aid])
@@ -565,7 +579,7 @@ def build_router(get_bot: Callable) -> APIRouter:
             a = bot.db.announcement(aid)
             if a and a["status"] == "skipped":
                 bot.db.set_announcement_status(aid, "draft", bot.now())
-        return back("/admin/announcements")
+        return back(_safe_next(next) if next else "/admin/announcements")
 
     # ------------------------------------------------------------ 報告
     @r.get("/reports")
@@ -804,3 +818,69 @@ def build_unit_report(db, systems, now: datetime, period: str, date: str, group:
     units.sort(key=lambda u: (-len(u["asked"]), u["label"]))
     return {"period": period, "key": key, "start": start, "end": end, "units": units,
             "total_asked": sum(len(u["asked"]) for u in units), "total_solved": sum(len(u["solved"]) for u in units)}
+
+
+# ====================================================================== 問題看板（以日期為主）
+
+STAGES = {
+    "need": "需要處理", "todo": "待處理", "doing": "處理中", "fixed": "待公告",
+    "announced": "已完成", "wontfix": "不處理", "all": "全部",
+}
+_WEEKDAY = "一二三四五六日"
+
+
+def issue_board(db, systems, now: datetime, stage: str, kind: str, group: str, system: str, days: str,
+                scope: str = "") -> dict:
+    """問題依「最近回報日期」分組；每個問題算出目前在哪個階段（待處理→處理中→待公告→已完成）。"""
+    stage = stage if stage in STAGES else "need"
+    days = days if days in ("7", "30", "all") else "30"
+    since = "" if days == "all" else (now - timedelta(days=int(days) - 1)).strftime("%Y-%m-%d")
+    data = Snapshot(db)
+    anns_by_issue: dict[int, list[dict]] = {}
+    for a in db.announcements():
+        for iid in json.loads(a["issue_ids"]):
+            anns_by_issue.setdefault(iid, []).append(a)
+    rows = issue_list(data, db, "all", kind, scope, group, system)
+    counts = {k: 0 for k in STAGES}
+    out = []
+    for r in rows:
+        if r["status"] == "merged":
+            continue
+        eligible = {g["id"] for g in pipeline.announcement_groups(db, r["id"])}
+        anns = anns_by_issue.get(r["id"], [])
+        r["drafts"] = [a for a in anns if a["status"] in ("draft", "failed") and a["group_id"] in eligible]
+        handled = {a["group_id"] for a in anns if a["status"] in ("sent", "skipped")}
+        r["sent_groups"] = [db.group_label(a["group_id"]) for a in anns if a["status"] == "sent"]
+        if r["status"] == "wontfix":
+            r["stage"] = "wontfix"
+        elif r["status"] == "resolved":
+            r["stage"] = "announced" if eligible <= handled else "fixed"
+        elif r["status"] == "in_progress":
+            r["stage"] = "doing"
+        else:
+            r["stage"] = "todo"
+        r["day"] = (r["last_at"] or r.get("created_at") or "")[:10]
+        if since and r["day"] < since:
+            continue
+        counts[r["stage"]] += 1
+        counts["all"] += 1
+        if r["stage"] in ("todo", "doing", "fixed"):
+            counts["need"] += 1
+        if stage == "all" or r["stage"] == stage or (stage == "need" and r["stage"] in ("todo", "doing", "fixed")):
+            out.append(r)
+    for r in out:
+        r["brief"] = pipeline.fix_prompt(db, systems, r["id"]) if r["stage"] in ("todo", "doing") else ""
+    by_day: dict[str, list[dict]] = {}
+    for r in out:
+        by_day.setdefault(r["day"], []).append(r)
+    day_list = []
+    for d in sorted(by_day, reverse=True):
+        items = by_day[d]
+        try:
+            dt = datetime.strptime(d, "%Y-%m-%d")
+            label = f"{dt.month}/{dt.day}（{_WEEKDAY[dt.weekday()]}）"
+        except ValueError:
+            label = d or "未知日期"
+        day_list.append({"date": d, "label": label, "items": items,
+                         "need": sum(1 for x in items if x["stage"] in ("todo", "doing", "fixed"))})
+    return {"stage": stage, "days": days, "counts": counts, "day_list": day_list, "total": len(out)}

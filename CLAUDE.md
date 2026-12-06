@@ -38,7 +38,7 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 | 檔案 | 內容 |
 |---|---|
 | `feedbackbot/app.py` | `Bot`（核心物件）、LINE webhook `/callback`、事件處理、管理者 LINE 指令分派、`/tasks/{job}`、排程、通知管理者 |
-| `feedbackbot/pipeline.py` | 每日流程：`digest`（整理）、`prepare_announcements`、`send_announcements`、`resolve_issue`、合併／拆分、修改回報與系統更新報告的檢查與套用、系統修改紀錄 |
+| `feedbackbot/pipeline.py` | 每日流程：`digest`（整理）、`prepare_announcements`、`announce_issue`（單一問題立即產生公告）、`send_announcements`、`resolve_issue`、合併／拆分、修改回報與系統更新報告的檢查與套用、系統修改紀錄 |
 | `feedbackbot/llm.py` | 所有 Claude 呼叫（`ClaudeLLM`）：`extract`、`cluster`、`announcement`、`summarize_system`；選用的 `analyze`、`match_commits`、`evaluate` |
 | `feedbackbot/admin.py` | 網頁後台 `/admin/*`（登入、各頁面、CSV 下載）與統計計算 |
 | `feedbackbot/templates/` | 後台頁面（Jinja2） |
@@ -63,7 +63,7 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 | `messages` | 流水號 id；`group_id`、`display_name`、`kind`（text／image／file）、`text`、`image_ref`、`created_at`、`processed` |
 | `feedback` | 從訊息萃取的回饋；`group_id`、`issue_id`、`system_id`、`kind`、`title`、`detail`、`reporter`、`asked_at`（實際提問時間，報表用）、`digest_date` |
 | `issues` | 問題；`system_id`、`status`（open 待處理／collected 已歸納／analyzed／in_progress 處理中／resolved／wontfix／merged）、`status_changed_at`、`resolution_note`（怎麼改的）、`resolution_location`（在哪裡）、`resolved_at`、`notes`（協作備註 JSON）、`merged_into` |
-| `announcements` | 公告草稿；`status`：draft／sent／skipped（管理者略過＝不再提醒）／replaced（被同日新草稿取代）／failed |
+| `announcements` | 公告草稿；`status`：draft／sent／skipped（管理者略過＝不再提醒）／failed（舊資料可能有 replaced）。已有待發草稿的問題不會再產生新草稿（`pending_issue_ids`） |
 | `changes` | 系統修改紀錄（修改回報、更新報告、手動完成） |
 | `kv` | 雜項：`last_update_commit:{系統}`、`system_summary:{系統}` 等 |
 
@@ -83,8 +83,17 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 
 ## 後台頁面（選單順序）
 
-總覽 → 單位報表（每天／每月各單位提出與解決的問題，可下載 CSV）→ 問題（依最近回報排序）→ 原始訊息（中心分頁、月份、下載當月 CSV）
+總覽 → 單位報表（每天／每月各單位提出與解決的問題，可下載 CSV）→ 問題（以日期為主的看板，見下）→ 原始訊息（中心分頁、月份、下載當月 CSV）
 → 系統（修改紀錄、上傳報告、給 Claude Code 的同步指令、現況摘要）→ 公告 → 單位（群組設定：中心名稱、使用系統、處理方式）。
+
+### 問題頁（`admin.issue_board` + `issues.html`）
+
+問題依「最近回報日期」分天顯示，每天標示幾個問題、幾個需要處理。每個問題算出階段：
+待處理（open／collected／analyzed）→ 處理中（in_progress）→ 待公告（resolved 但還有相關群組沒發送／略過）→ 已完成；另有「不處理」（wontfix）。
+上方階段按鈕附數量，預設「需要處理」（待處理＋處理中＋待公告）、最近 30 天。每列的快速按鈕：
+📋 複製給 Claude（`pipeline.fix_prompt`，含修改回報範本）、✅ 回報處理結果（怎麼改的／在哪裡）、🔧 處理中、🚫 不處理、
+📣 產生群組公告（`/admin/issues/{id}/announce`，會用 Claude）、草稿直接 📤 發送到群組／略過。
+這些表單都帶 `next`（經 `_safe_next` 只允許 `/admin` 開頭）讓動作後回到列表。
 
 ## 兩種回報 Markdown（格式定義在 `fixreport.py`）
 
