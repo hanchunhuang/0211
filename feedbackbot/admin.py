@@ -474,6 +474,15 @@ def build_router(get_bot: Callable) -> APIRouter:
                       summary_at=db.get_kv(f"system_summary_at:{sid}") or "",
                       pending=db.get_kv(f"system_summary_pending:{sid}") == "1")
 
+    @r.get("/systems/{sid}/check-prompt.txt")
+    def system_check_prompt(sid: str):
+        """問題頁「用最新程式比對問題」按鈕：取得給 Claude Code 的比對指令（按下才產生）。"""
+        bot = get_bot()
+        if not bot.systems.valid(sid):
+            raise HTTPException(404)
+        return Response(pipeline.check_prompt(bot.db, bot.systems, sid, bot.now()),
+                        media_type="text/plain; charset=utf-8")
+
     @r.get("/systems/{sid}/changelog.md")
     def system_changelog(sid: str):
         bot = get_bot()

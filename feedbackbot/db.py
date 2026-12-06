@@ -1,4 +1,4 @@
-"""資料存取層：所有讀寫都經過這裡，底層可以是 Firestore 或 SQLite（見 store.py）。
+"""資料存取層：所有讀寫都經過這裡，底層是 Firestore（見 store.py）。
 
 集合：
   groups         LINE 群組（文件 id = LINE groupId）
@@ -17,15 +17,14 @@ import json
 from datetime import datetime
 from typing import Any
 
-from .store import DocStore, SqliteStore
+from .store import DocStore
 
 CLOSED = ("resolved", "wontfix", "merged")
 
 
 class DB:
-    def __init__(self, store: DocStore | str):
-        # 相容舊用法：DB(":memory:") 或 DB(路徑) → SQLite
-        self.s: DocStore = SqliteStore(store) if isinstance(store, str) or hasattr(store, "__fspath__") else store
+    def __init__(self, store: DocStore):
+        self.s: DocStore = store
 
     # ================================================================ groups
     def upsert_group(self, group_id: str, now: datetime, name: str | None = None) -> None:

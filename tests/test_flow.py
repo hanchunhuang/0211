@@ -115,17 +115,15 @@ def sign(body: bytes) -> str:
     return base64.b64encode(hmac.new(SECRET.encode(), body, hashlib.sha256).digest()).decode()
 
 
-def _make_db(backend: str):
-    if backend == "sqlite":
-        return DB(":memory:")
+def _make_db():
     if not os.getenv("FIRESTORE_EMULATOR_HOST"):
-        pytest.skip("沒有 Firestore 模擬器（設定 FIRESTORE_EMULATOR_HOST 才會測）")
+        pytest.fail("測試要用 Firestore 模擬器：先啟動模擬器，再設定 FIRESTORE_EMULATOR_HOST=127.0.0.1:8085")
     from feedbackbot.store import FirestoreStore
     return DB(FirestoreStore("demo-test", prefix=f"t{uuid.uuid4().hex[:8]}_"))
 
 
-@pytest.fixture(params=["sqlite", "firestore"])
-def env(tmp_path, request):
+@pytest.fixture
+def env(tmp_path):
     s = Settings()
     s.line_channel_secret = SECRET
     s.admin_user_ids = [ADMIN]
@@ -139,7 +137,7 @@ def env(tmp_path, request):
     s.code_analysis = True  # 原本的測試假設會讀程式碼；手動模式另有測試
     s.evaluation_report = True
     line = FakeLine()
-    bot = Bot(settings=s, db=_make_db(request.param), line=line, llm=FakeLLM())
+    bot = Bot(settings=s, db=_make_db(), line=line, llm=FakeLLM())
     client = TestClient(create_app(bot, start_scheduler=False))
     return bot, line, client
 
@@ -1058,6 +1056,8 @@ def test_issue_check_report_from_latest_code(env):
     origin = {"origin": "http://testserver"}
     client.post("/admin/login", data={"password": "pw"}, headers=origin)
     assert "用最新程式比對問題" in client.get("/admin/issues").text
+    txt = client.get(f"/admin/systems/{sid}/check-prompt.txt").text      # 問題頁按鈕直接複製
+    assert txt == prompt and client.get("/admin/systems/nope/check-prompt.txt").status_code == 404
     assert "複製比對指令" in client.get(f"/admin/systems/{sid}").text
     md = f"""# 問題檢查報告
 - 系統：{sid}

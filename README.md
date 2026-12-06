@@ -97,10 +97,8 @@ cp .env.example .env        # 填入 LINE、Claude、REPO_PATH 等
 
 ## 四、啟動
 
-正式部署有兩種方式，擇一即可：
-
-- **Firebase**（Firestore 資料庫＋Firebase 網域，不用管主機）：看 [DEPLOY-FIREBASE.md](DEPLOY-FIREBASE.md)
-- **自己的 Ubuntu 主機**（SQLite＋Nginx＋systemd）：看 [DEPLOY.md](DEPLOY.md)
+正式環境是 **Firebase**（Firestore 資料庫＋Firebase 網域＋Cloud Run），部署步驟看 [DEPLOY-FIREBASE.md](DEPLOY-FIREBASE.md)。
+資料只存在 Firestore，不再支援 SQLite。
 
 
 ```bash
@@ -108,7 +106,7 @@ python -m feedbackbot serve --port 8000
 ```
 
 - 需要對外的 **HTTPS** 網址。可以跟 Laravel 放同一台主機，用 Nginx 轉一個子網域或路徑過來。
-- 資料存在 `data/feedback.db`（SQLite），請放在永久磁碟。
+- 本機執行也是連 Firestore（設定 `FIREBASE_PROJECT_ID`，或用模擬器 `FIRESTORE_EMULATOR_HOST`）。
 - 排程跑在同一個程序內，只能開 **1 個執行個體**。
 
 把機器人邀進各中心的群組後，用管理者帳號在每個群組裡輸入一次 `/center 中心名稱`。
@@ -179,7 +177,7 @@ feedbackbot/
   repo.py       唯讀存取系統程式庫（git grep / show / log、知識庫查詢）
   commands.py   管理者指令
   db.py         資料存取（問題、回饋、公告…）
-  store.py      底層儲存：Firestore 或 SQLite
+  store.py      底層儲存：Firestore
   files.py      截圖儲存：Firebase Storage 或本機
   line_api.py   LINE Messaging API
   cli.py        命令列

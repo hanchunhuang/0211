@@ -31,7 +31,7 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 
 - Python 3.12、FastAPI、Jinja2 後台、Anthropic Python SDK（`anthropic` 2.x）。
 - 正式環境：Firebase 專案 `hokiyachatbot`，Cloud Run 區域 `asia-east1`，部署見 `DEPLOY-FIREBASE.md`。
-- 本機／一般主機：SQLite（`DEPLOY.md`）。
+- 資料只存在 Firestore（已移除 SQLite）；本機開發與測試用 Firestore 模擬器。
 
 ## 程式結構
 
@@ -44,18 +44,18 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 | `feedbackbot/templates/` | 後台頁面（Jinja2） |
 | `feedbackbot/commands.py` | LINE 管理指令（`/issues`、`/resolve`…），`HELP` 是指令說明 |
 | `feedbackbot/db.py` | 資料存取層：所有讀寫都經過這裡 |
-| `feedbackbot/store.py` | 底層儲存：`FirestoreStore`（正式）與 `SqliteStore`（本機／測試），同一套介面 |
+| `feedbackbot/store.py` | 底層儲存：`FirestoreStore`（`DocStore` 介面） |
 | `feedbackbot/files.py` | 截圖儲存：Firebase Storage（`GcsFiles`）或本機 |
 | `feedbackbot/systems.py` | 多系統設定（讀 `systems.json`）、各系統程式庫位置與權杖 |
 | `feedbackbot/repo.py` | 唯讀讀取系統程式碼（只在 `CODE_ANALYSIS=true` 時用） |
-| `feedbackbot/fixreport.py` | 「# 修改回報」「# 系統更新報告」兩種 Markdown 的格式、範本與解析 |
+| `feedbackbot/fixreport.py` | 「# 修改回報」「# 系統更新報告」「# 問題檢查報告」三種 Markdown 的格式、範本與解析 |
 | `feedbackbot/config.py` | 所有設定（環境變數） |
 | `feedbackbot/line_api.py` | LINE Messaging API（簽章驗證、回覆、推播、群組名稱、下載截圖） |
 | `feedbackbot/cli.py` | 命令列：`python -m feedbackbot serve|digest|announce|check|…` |
 | `systems.json` | 系統清單：代號、名稱、說明、關鍵字、Bitbucket repo（不含密碼） |
 | `tests/test_flow.py` | 端對端測試（假的 LINE 與假的 Claude） |
 
-## 資料（Firestore 集合加前綴 `fbot_`；SQLite 存在同一張 docs 表）
+## 資料（Firestore 集合加前綴 `fbot_`）
 
 | 集合 | 重點欄位 |
 |---|---|
@@ -77,7 +77,7 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 
 ## 重要設定（環境變數，完整列表見 `.env.example`）
 
-`DB_BACKEND`（firestore／sqlite）、`ADMIN_USER_IDS`、`STAFF_USER_IDS`（客服同事，逐字稿標「客服」）、`ADMIN_WEB_PASSWORD`、`PUBLIC_BASE_URL`、
+`FIREBASE_PROJECT_ID`、`FIREBASE_STORAGE_BUCKET`、`ADMIN_USER_IDS`、`STAFF_USER_IDS`（客服同事，逐字稿標「客服」）、`ADMIN_WEB_PASSWORD`、`PUBLIC_BASE_URL`、
 `ENABLE_SCHEDULER`（Cloud Run 上為 false，改由 Cloud Scheduler）、`TASK_TOKEN`、`AUTO_PUSH`（預設 false：公告要核准）、
 `CODE_ANALYSIS`、`AUTO_ANALYZE`、`EVALUATION_REPORT`、`REPO_TOKEN_<系統代號>`。正式環境的金鑰都在 Secret Manager。
 
@@ -101,7 +101,7 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 - `# 系統更新報告`：開發團隊改了程式後，用 Claude Code 依 git 紀錄整理。`## 變更項目` 下每項 `### N. 標題`，含類型、說明、位置、相關問題、commit、技術說明。
   「系統」頁會產生給 Claude Code 的完整指令（含上次同步的 commit 與未解決問題）。
 - `# 問題檢查報告`：不分群組、不管上次同步到哪：Claude Code `git pull` 最新版後，逐一判斷該系統所有未完成問題
-  「已解決／部分解決／未解決／無法判斷」（`pipeline.check_prompt`，系統頁 `#check` 卡片複製）。每題 `## #編號 標題`，含結果、怎麼改的、在哪裡、判斷依據、commit。
+  「已解決／部分解決／未解決／無法判斷」（`pipeline.check_prompt`；問題頁上方每個系統一個按鈕直接複製，取自 `/admin/systems/{id}/check-prompt.txt`；系統頁也有）。每題 `## #編號 標題`，含結果、怎麼改的、在哪裡、判斷依據、commit。
   上傳後（`/admin/checks/apply` 或 LINE 私訊貼上）：勾選的已解決問題標記完成 → 進入「待公告」；每題的結果存在 issue 的 `code_check`（JSON），
   未結案的加一則協作備註，問題頁顯示 🔍 檢查結果；記入修改紀錄（`kind: check`），`kv` 記 `last_check:{系統}`。
 
@@ -110,12 +110,11 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-ANTHROPIC_API_KEY=dummy python -m pytest -q          # SQLite 版本（不呼叫真的 Claude、不連 LINE）
-# 也要測 Firestore：啟動 Firestore 模擬器後
-FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 ANTHROPIC_API_KEY=dummy python -m pytest -q
+# 測試一律用 Firestore 模擬器（需要 Java）：firebase emulators:start --only firestore，或直接執行模擬器 jar（port 8085）
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 ANTHROPIC_API_KEY=dummy python -m pytest -q   # 不呼叫真的 Claude、不連 LINE
 ```
 
-- 每個新功能都要在 `tests/test_flow.py` 加測試；同一組測試會在 SQLite 與 Firestore 各跑一次（`env` fixture）。
+- 每個新功能都要在 `tests/test_flow.py` 加測試（`env` fixture 每個測試用一組新的集合前綴；沒有模擬器會直接失敗並提示）。
 - 測試裡要讓背景工作同步執行，請 `monkeypatch.setattr(appmod, "_spawn", lambda fn, *a: fn(*a))`，**不要**替換 `threading.Thread`（會弄壞 Firestore 連線）。
 - 改後台頁面要用瀏覽器在電腦與手機寬度（390px）看過，表格不能超出畫面。
 

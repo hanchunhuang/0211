@@ -151,11 +151,10 @@ def run_check() -> bool:
         s.ensure_dirs()
         db = s.make_db()
         db.set_kv("_check", datetime.now().isoformat())
-        where = (f"Firestore（專案 {s.firebase_project_id or '預設'}，集合前綴 {s.firestore_prefix}）"
-                 if s.db_backend == "firestore" else f"SQLite {s.db_path.resolve()}")
+        where = f"Firestore（專案 {s.firebase_project_id or '預設'}，集合前綴 {s.firestore_prefix}）"
         line(True, "資料庫", f"可讀寫：{where}")
     except Exception as e:  # noqa: BLE001
-        line(False, "資料庫", f"{s.db_backend} 無法使用：{str(e)[:200]}")
+        line(False, "資料庫", f"Firestore 無法使用：{str(e)[:200]}")
     try:
         files = s.make_files()
         ref = files.save("_check.txt", b"ok", "text/plain")
@@ -164,8 +163,8 @@ def run_check() -> bool:
     except Exception as e:  # noqa: BLE001
         line(False, "截圖儲存", str(e)[:200])
 
-    if s.db_backend == "firestore" and not s.storage_bucket:
-        warn("截圖儲存", "用 Firestore 但沒設 FIREBASE_STORAGE_BUCKET：Cloud Run 上的截圖會在重啟後消失")
+    if not s.storage_bucket:
+        warn("截圖儲存", "沒設 FIREBASE_STORAGE_BUCKET：Cloud Run 上的截圖會在重啟後消失")
 
     # 排程
     if not s.enable_scheduler and not s.task_token:

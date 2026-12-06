@@ -74,13 +74,13 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
 </form>
 {% if checked %}<div class="card" style="margin-bottom:10px;border-color:var(--good)">✅ 問題檢查報告已套用：判斷已解決的問題已標記完成（在「待公告」可以產生公告），其他問題下方顯示 🔍 檢查結果。</div>{% endif %}
 {% if check_systems %}
-<details class="card" style="margin-bottom:10px;padding:10px 14px">
-  <summary><b>🔍 用最新程式比對問題</b> <span class="sub">讓 Claude Code 判斷哪些已解決、哪些還沒</span></summary>
-  <p class="sub" style="margin:6px 0">① 在該系統的資料夾執行 <code>claude</code>　② 貼上指令（會先 git pull 最新版）　③ 把產生的 <code>issue-check-日期.md</code> <a href="/admin/fixes/new">上傳</a>。不分群組，一次比對該系統所有未完成問題。</p>
-  <div class="acts">{% for sid, sname, n in check_systems %}
-    <a class="btn" href="/admin/systems/{{ sid }}#check">{{ sname | shortname }}（{{ n }} 題）→ 複製指令</a>{% endfor %}
+<div class="card" style="margin-bottom:10px;padding:10px 14px">
+  <b>🔍 用最新程式比對問題</b> <span class="sub">不分群組，一次比對該系統所有未完成問題，判斷哪些已解決</span>
+  <div class="acts" style="margin-top:6px">{% for sid, sname, n in check_systems %}
+    <button type="button" onclick="copyCheck('{{ sid }}', this)">📋 {{ sname | shortname }}（{{ n }} 題）</button>{% endfor %}
     <a class="btn" href="/admin/fixes/new">⬆ 上傳檢查報告</a></div>
-</details>
+  <div class="sub" style="margin-top:4px">① 按系統按鈕複製指令　② 在那個系統的資料夾執行 <code>claude</code> 貼上（會先 git pull 最新版）　③ 上傳產生的 <code>issue-check-日期.md</code></div>
+</div>
 {% endif %}
 <p class="sub" style="margin:0">流程：<b>待處理</b> →（📋 複製給 Claude 修改）→ <b>✅ 回報處理結果</b> → <b>待公告</b> → 📣 產生公告、發送到群組 → <b>已完成</b>。不需要處理的，勾選後按下方「🚫 勾選的都不處理」。</p>
 
@@ -195,6 +195,17 @@ if (bulk) bulk.addEventListener('submit', function (e) {
   var n = document.getElementById('nsel').textContent;
   if (e.submitter && e.submitter.value === 'wontfix' && !confirm(n + ' 個問題都標記為「不處理」？')) e.preventDefault();
 });
+function copyCheck(sid, btn) {
+  var old = btn.textContent, url = '/admin/systems/' + sid + '/check-prompt.txt';
+  var done = function () { btn.textContent = '已複製 ✓ 貼到 Claude Code'; setTimeout(function () { btn.textContent = old; }, 3000); };
+  var fail = function () { window.open(url, '_blank'); };
+  var get = function () { return fetch(url, { credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw r; return r.text(); }); };
+  if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+    // Safari 要在點擊當下建立剪貼簿項目，內容可以晚一點到
+    var item = new ClipboardItem({ 'text/plain': get().then(function (t) { return new Blob([t], { type: 'text/plain' }); }) });
+    navigator.clipboard.write([item]).then(done, function () { get().then(function (t) { fallback(t); done(); }, fail); });
+  } else { get().then(function (t) { fallback(t); done(); }, fail); }
+}
 function toggleBox(id) { var d = document.getElementById(id); d.open = !d.open; if (d.open) d.querySelector('textarea').focus(); }
 function copyBrief(id, btn) {
   var t = document.getElementById('b' + id).value;

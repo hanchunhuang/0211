@@ -35,8 +35,6 @@ class Settings:
     # 每早用 AI 產生「修正成效評估」報告（預設關閉；需要時設 true）
     evaluation_report: bool = field(default_factory=lambda: _bool(os.getenv("EVALUATION_REPORT"), False))
     # ---- 資料庫與檔案 ----
-    # firestore（Firebase 正式環境）或 sqlite（本機／一般主機）
-    db_backend: str = field(default_factory=lambda: os.getenv("DB_BACKEND", "sqlite").strip().lower())
     firebase_project_id: str = field(default_factory=lambda: os.getenv("FIREBASE_PROJECT_ID", ""))
     firestore_prefix: str = field(default_factory=lambda: os.getenv("FIRESTORE_PREFIX", "fbot_"))
     # 有填就把截圖存到 Firebase Storage，例如 my-project.firebasestorage.app
@@ -84,22 +82,14 @@ class Settings:
     telegram_chat_id: str = field(default_factory=lambda: os.getenv("TELEGRAM_CHAT_ID", ""))
 
     @property
-    def db_path(self) -> Path:
-        return self.data_dir / "feedback.db"
-
-    @property
     def images_dir(self) -> Path:
         return self.data_dir / "images"
 
     def make_db(self):
         from .db import DB
-        from .store import FirestoreStore, SqliteStore
+        from .store import FirestoreStore
 
-        if self.db_backend == "firestore":
-            return DB(FirestoreStore(self.firebase_project_id or None, self.firestore_prefix))
-        if self.db_backend != "sqlite":
-            raise ValueError(f"DB_BACKEND 只能是 firestore 或 sqlite，目前是 {self.db_backend}")
-        return DB(SqliteStore(self.db_path))
+        return DB(FirestoreStore(self.firebase_project_id or None, self.firestore_prefix))
 
     def make_files(self):
         from .files import GcsFiles, LocalFiles
@@ -120,6 +110,6 @@ class Settings:
         return "\n\n".join(parts) or "（未提供系統說明）"
 
     def ensure_dirs(self) -> None:
-        if self.db_backend == "sqlite" or not self.storage_bucket:
+        if not self.storage_bucket:
             self.data_dir.mkdir(parents=True, exist_ok=True)
             self.images_dir.mkdir(parents=True, exist_ok=True)
