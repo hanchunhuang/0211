@@ -549,6 +549,20 @@ def build_router(get_bot: Callable) -> APIRouter:
         pipeline.announce_issue(bot.db, bot.llm, bot.systems, iid, bot.now())
         return back(_safe_next(next) if next else f"/admin/issues/{iid}")
 
+    @r.post("/issues/bulk")
+    def issues_bulk(ids: list[int] = Form([]), action: str = Form(...), next: str = Form("")):
+        """問題頁勾選多個問題，一次標記「不處理」或「處理中」。"""
+        bot = get_bot()
+        for iid in ids:
+            i = bot.db.issue(iid)
+            if not i or i["status"] in CLOSED:
+                continue
+            if action == "wontfix":
+                pipeline.resolve_issue(bot.db, iid, "", "", bot.now(), status="wontfix")
+            elif action == "start" and i["status"] != "in_progress":
+                bot.db.update_issue(iid, bot.now(), status="in_progress")
+        return back(_safe_next(next) if next else "/admin/issues")
+
     @r.post("/issues/{iid}/status")
     def issue_status(iid: int, action: str = Form(...), note: str = Form(""), next: str = Form("")):
         bot = get_bot()

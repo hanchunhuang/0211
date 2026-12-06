@@ -1020,3 +1020,23 @@ def test_issue_board_by_date_with_quick_actions(env, monkeypatch):
     assert "已公告" in html and f"#{a} " in html
     html = client.get("/admin/issues?stage=wontfix").text
     assert f"#{b} " in html
+
+
+def test_issue_board_bulk_wontfix(env):
+    """問題頁勾選多個問題，一次標記不處理（已結案的不受影響）。"""
+    bot, line, client = env
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"), text_ev(GA, "U3", "可以加庫存提醒嗎"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    bot.now = lambda: datetime(2026, 11, 22, 10, 0, tzinfo=TZ)
+    a, b = issue_by_title(bot, "匯出缺出貨日期")["id"], issue_by_title(bot, "低庫存提醒")["id"]
+    pipeline.resolve_issue(bot.db, a, "已修好", "", bot.now())
+    bot.s.admin_web_password = "pw"
+    origin = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=origin)
+    html = client.get("/admin/issues").text
+    assert 'id="bulk"' in html and "全選這天" in html and f'name="ids" value="{b}"' in html
+    r = client.post("/admin/issues/bulk", data={"ids": [a, b], "action": "wontfix", "next": "/admin/issues?stage=need"},
+                    headers=origin, follow_redirects=False)
+    assert r.headers["location"] == "/admin/issues?stage=need"
+    assert bot.db.issue(b)["status"] == "wontfix" and bot.db.issue(a)["status"] == "resolved"
+    assert client.post("/admin/issues/bulk", data={"ids": [b], "action": "wontfix"}).status_code == 403   # 跨站擋下

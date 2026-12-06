@@ -7,30 +7,43 @@
 .stages a b { font-variant-numeric: tabular-nums; margin-left: 4px; }
 .stages a.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .stages a:hover { text-decoration: none; }
-.day { margin: 22px 0 8px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.day { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .day h2 { margin: 0; font-size: 17px; }
 .items { padding: 0; }
-.item { padding: 12px 16px; border-bottom: 1px solid var(--grid); }
+.item { padding: 7px 12px; border-bottom: 1px solid var(--grid); }
 .item:last-child { border-bottom: 0; }
-.item .top { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.item.sel { background: var(--accent-soft); }
+.row { display: flex; gap: 8px; align-items: center; }
+.row .ck { flex: none; width: 18px; height: 18px; margin: 0; }
+.row .main { flex: 1; min-width: 0; line-height: 1.45; }
 .item .title { font-weight: 600; word-break: break-word; }
-.item .meta { margin-top: 2px; }
-.acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
+.item .meta { font-size: 12.5px; color: var(--text-3); }
+.acts { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+.row > .acts { flex: none; justify-content: flex-end; }
 .acts form { margin: 0; }
-.acts button, .acts a.btn { font-size: 13px; padding: 4px 10px; }
+.acts button, .acts a.btn { font-size: 12.5px; padding: 2px 8px; line-height: 1.6; }
+.box .acts, .draft .acts { margin-top: 6px; }
 a.btn { display: inline-block; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--surface); }
 a.btn:hover { text-decoration: none; background: var(--muted-soft); }
 button.danger { color: var(--bad); }
+.pill { font-size: 11.5px; padding: 0 6px; }
 .pill.st-todo { background: var(--bad-soft); color: var(--bad); }
 .pill.st-doing { background: var(--warn-soft); color: var(--warn); }
 .pill.st-fixed { background: var(--accent-soft); color: var(--accent); }
 .pill.st-announced { background: var(--good-soft); color: var(--good); }
-details.box { margin-top: 8px; }
+.day { margin: 16px 0 6px; }
+.day label { font-size: 13px; color: var(--text-2); display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+.bulk { position: sticky; bottom: 0; z-index: 5; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border);
+  border-radius: 10px; background: var(--surface); box-shadow: 0 -2px 12px rgba(0,0,0,.08);
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bulk[hidden] { display: none; }
+@media (max-width: 700px) { .row { flex-wrap: wrap; } .row > .acts { width: 100%; padding-left: 26px; justify-content: flex-start; } }
+details.box { margin: 6px 0 2px 26px; }
 details.box > summary { display: none; }
 details.box > div { border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--bg); }
 .box label { display: block; font-size: 13px; color: var(--text-2); margin: 6px 0 2px; }
 .box input[type=text] { width: 100%; }
-.draft { border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-top: 8px; background: var(--bg); }
+.draft { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 6px 0 2px 26px; background: var(--bg); }
 .draft .msg { font-size: 14px; }
 .copied { color: var(--good); font-size: 13px; }
 </style>
@@ -59,34 +72,33 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
     {% for k, v in KIND_ZH.items() %}<option value="{{ k }}" {{ 'selected' if kind == k }}>{{ v }}</option>{% endfor %}</select>
   <button>篩選</button>
 </form>
-<p class="sub" style="margin:0">流程：<b>待處理</b> →（📋 複製給 Claude 修改）→ <b>✅ 回報處理結果</b> → <b>待公告</b> → 📣 產生公告、發送到群組 → <b>已完成</b>。用不到的按 🚫 不處理。</p>
+<p class="sub" style="margin:0">流程：<b>待處理</b> →（📋 複製給 Claude 修改）→ <b>✅ 回報處理結果</b> → <b>待公告</b> → 📣 產生公告、發送到群組 → <b>已完成</b>。不需要處理的，勾選後按下方「🚫 勾選的都不處理」。</p>
 
 {% for d in board.day_list %}
-<div class="day"><h2>{{ d.label }}</h2><span class="sub">{{ d['items'] | length }} 個問題{% if d.need %}・需要處理 {{ d.need }}{% endif %}</span></div>
+<div class="day"><h2>{{ d.label }}</h2><span class="sub">{{ d['items'] | length }} 個問題{% if d.need %}・需要處理 {{ d.need }}{% endif %}</span>
+  {% if d['items'] | selectattr('stage', 'in', ['todo', 'doing']) | list %}<label><input type="checkbox" class="dayck" data-day="{{ d.date }}"> 全選這天</label>{% endif %}</div>
 <div class="card items">
   {% for i in d['items'] %}
   <div class="item" id="i{{ i.id }}">
-    <div class="top">
-      <span class="pill st-{{ i.stage }}">{{ STAGES[i.stage] }}</span>
-      <a class="title" href="/admin/issues/{{ i.id }}">#{{ i.id }} {{ i.title }}</a>
-    </div>
-    <div class="meta sub">
-      {{ sysname(i.system_id) | shortname }}・{{ KIND_ZH.get(i.kind, i.kind) }}・
-      {% if i.n_groups >= 2 %}<span class="pill common">共同 {{ i.n_groups }} 家</span> {% endif %}{{ i.groups | join('、') }}・{{ i.n_feedback }} 則回饋・最近 {{ i.last_at | t }}{% if i.stage != 'todo' and i.status_at %}・狀態調整 {{ i.status_at | t }}{% endif %}
-      {% if i.stage in ('fixed', 'announced') and i.resolution_note %}<div class="quote" style="margin-top:4px">怎麼改的：{{ i.resolution_note }}{% if i.resolution_location %}（{{ i.resolution_location }}）{% endif %}</div>{% endif %}
-    </div>
-
-    <div class="acts">
+    <div class="row">
+      {% if i.stage in ('todo', 'doing') %}<input type="checkbox" class="ck" name="ids" value="{{ i.id }}" form="bulk" data-day="{{ d.date }}" aria-label="勾選 #{{ i.id }}">{% else %}<span class="ck"></span>{% endif %}
+      <div class="main">
+        <span class="pill st-{{ i.stage }}">{{ STAGES[i.stage] }}</span>
+        <a class="title" href="/admin/issues/{{ i.id }}">#{{ i.id }} {{ i.title }}</a>
+        <span class="meta">{{ sysname(i.system_id) | shortname }}・{{ KIND_ZH.get(i.kind, i.kind) }}・{% if i.n_groups >= 2 %}<b>共同 {{ i.n_groups }} 家</b>：{% endif %}{{ i.groups | join('、') }}{% if i.n_feedback > 1 %}・{{ i.n_feedback }} 則{% endif %}・{{ i.last_at | t }}{% if i.stage != 'todo' and i.status_at %}・狀態調整 {{ i.status_at | t }}{% endif %}</span>
+        {% if i.stage in ('fixed', 'announced') and i.resolution_note %}<div class="meta">怎麼改的：{{ i.resolution_note }}{% if i.resolution_location %}（{{ i.resolution_location }}）{% endif %}</div>{% endif %}
+      </div>
+      <div class="acts">
       {% if i.stage in ('todo', 'doing') %}
-        <button type="button" class="primary" onclick="copyBrief({{ i.id }}, this)">📋 複製給 Claude</button>
-        <button type="button" onclick="toggleBox('r{{ i.id }}')">✅ 回報處理結果</button>
+        <span class="copied" id="c{{ i.id }}" hidden>已複製 ✓</span>
+        <button type="button" class="primary" onclick="copyBrief({{ i.id }}, this)" title="複製給 Claude 的修改說明">📋 複製給 Claude</button>
+        <button type="button" onclick="toggleBox('r{{ i.id }}')">✅ 回報</button>
         {% if i.stage == 'todo' %}
         <form method="post" action="/admin/issues/{{ i.id }}/status"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
-          <button name="action" value="start">🔧 處理中</button></form>
+          <button name="action" value="start" title="標記處理中">🔧</button></form>
         {% endif %}
-        <form method="post" action="/admin/issues/{{ i.id }}/status" onsubmit="return confirm('#{{ i.id }} 標記為不處理？')"><input type="hidden" name="next" value="{{ here }}">
-          <button name="action" value="wontfix" class="danger">🚫 不處理</button></form>
-        <span class="copied" id="c{{ i.id }}" hidden>已複製，貼到 Claude Code 即可</span>
+        <form method="post" action="/admin/issues/{{ i.id }}/status"><input type="hidden" name="next" value="{{ here }}">
+          <button name="action" value="wontfix" class="danger" title="不處理">🚫</button></form>
         <textarea id="b{{ i.id }}" hidden readonly>{{ i.brief }}</textarea>
       {% elif i.stage == 'fixed' %}
         {% if not i.drafts %}
@@ -94,13 +106,14 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
           <button class="primary">📣 產生群組公告</button></form>
         {% endif %}
         <form method="post" action="/admin/issues/{{ i.id }}/status" onsubmit="return confirm('改回待處理？')"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
-          <button name="action" value="reopen">↩ 改回待處理</button></form>
+          <button name="action" value="reopen" title="改回待處理">↩</button></form>
       {% elif i.stage == 'announced' %}
-        <span class="sub">✓ {% if i.sent_groups %}已公告：{{ i.sent_groups | join('、') }}{% else %}已完成（不需公告）{% endif %}</span>
+        <span class="sub">✓ {% if i.sent_groups %}已公告{% else %}已完成{% endif %}</span>
       {% elif i.stage == 'wontfix' %}
         <form method="post" action="/admin/issues/{{ i.id }}/status"><input type="hidden" name="next" value="{{ here }}">
           <button name="action" value="reopen">↩ 改回待處理</button></form>
       {% endif %}
+      </div>
     </div>
 
     {% if i.stage in ('todo', 'doing') %}
@@ -119,7 +132,7 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
 
     {% for a in i.drafts %}
     <div class="draft">
-      <div class="sub">要發給「{{ label(a.group_id) }}」的公告{% if a.status == 'failed' %}（上次發送失敗）{% endif %}</div>
+      <div class="meta">要發給「{{ label(a.group_id) }}」的公告{% if a.status == 'failed' %}（上次發送失敗）{% endif %}</div>
       <div class="msg">{{ a.text }}</div>
       <div class="acts">
         <form method="post" action="/admin/announcements/{{ a.id }}/approve" onsubmit="return confirm('發送到「{{ label(a.group_id) }}」群組？')"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
@@ -137,11 +150,44 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
 <div class="card" style="margin-top:16px"><div class="empty">這個條件下沒有問題。{% if stage == 'need' %}🎉 都處理完了！{% endif %}</div></div>
 {% endfor %}
 
+{% if board.counts.todo or board.counts.doing %}
+<form id="bulk" class="bulk" method="post" action="/admin/issues/bulk" hidden>
+  <input type="hidden" name="next" value="{{ here }}">
+  <b id="nsel">0</b> 個已勾選
+  <button name="action" value="wontfix" class="danger">🚫 勾選的都不處理</button>
+  <button name="action" value="start">🔧 勾選的都處理中</button>
+  <button type="button" onclick="clearSel()">取消勾選</button>
+</form>
+{% endif %}
+
 <script>
+function syncSel() {
+  var cks = document.querySelectorAll('input.ck'), n = 0;
+  cks.forEach(function (c) { c.closest('.item').classList.toggle('sel', c.checked); if (c.checked) n++; });
+  var f = document.getElementById('bulk'); if (!f) return;
+  f.hidden = n === 0; document.getElementById('nsel').textContent = n;
+  document.querySelectorAll('input.dayck').forEach(function (d) {
+    var mine = document.querySelectorAll('input.ck[data-day="' + d.dataset.day + '"]');
+    var on = Array.prototype.filter.call(mine, function (c) { return c.checked; }).length;
+    d.checked = on === mine.length && on > 0; d.indeterminate = on > 0 && on < mine.length;
+  });
+}
+function clearSel() { document.querySelectorAll('input.ck').forEach(function (c) { c.checked = false; }); syncSel(); }
+document.addEventListener('change', function (e) {
+  if (e.target.classList.contains('dayck')) {
+    document.querySelectorAll('input.ck[data-day="' + e.target.dataset.day + '"]').forEach(function (c) { c.checked = e.target.checked; });
+  }
+  if (e.target.classList.contains('ck') || e.target.classList.contains('dayck')) syncSel();
+});
+var bulk = document.getElementById('bulk');
+if (bulk) bulk.addEventListener('submit', function (e) {
+  var n = document.getElementById('nsel').textContent;
+  if (e.submitter && e.submitter.value === 'wontfix' && !confirm(n + ' 個問題都標記為「不處理」？')) e.preventDefault();
+});
 function toggleBox(id) { var d = document.getElementById(id); d.open = !d.open; if (d.open) d.querySelector('textarea').focus(); }
 function copyBrief(id, btn) {
   var t = document.getElementById('b' + id).value;
-  var done = function () { var c = document.getElementById('c' + id); c.hidden = false; setTimeout(function () { c.hidden = true; }, 4000); };
+  var done = function () { var c = document.getElementById('c' + id); c.hidden = false; setTimeout(function () { c.hidden = true; }, 3000); };
   if (navigator.clipboard && window.isSecureContext) {
     navigator.clipboard.writeText(t).then(done, function () { fallback(t); done(); });
   } else { fallback(t); done(); }
