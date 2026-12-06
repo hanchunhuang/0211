@@ -150,8 +150,15 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
           <button class="primary">📤 發送到群組</button></form>
         <form method="post" action="/admin/announcements/{{ a.id }}/skip"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
           <button>略過（不公告）</button></form>
-        <a class="btn" href="/admin/announcements">修改文字</a>
+        <form method="post" action="/admin/announcements/{{ a.id }}/rewrite"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
+          <button title="用 AI 重寫成精簡版（會使用少量額度）">✂️ 重寫成精簡版</button></form>
+        <button type="button" onclick="var d=document.getElementById('e{{ a.id }}');d.open=!d.open">✏️ 修改文字</button>
       </div>
+      <details class="box" id="e{{ a.id }}" style="margin-left:0"><summary>修改</summary><div>
+        <form method="post" action="/admin/announcements/{{ a.id }}/text"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
+          <textarea name="text" required style="min-height:140px" aria-label="公告文字">{{ a.text }}</textarea>
+          <div class="acts"><button class="primary">儲存文字</button></div></form>
+      </div></details>
     </div>
     {% endfor %}
   </div>

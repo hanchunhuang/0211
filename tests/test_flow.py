@@ -1093,3 +1093,30 @@ def test_issue_check_report_from_latest_code(env):
     # LINE 私訊貼上也可以
     post(client, text_ev(None, ADMIN, md.replace("已解決", "未解決", 1)))
     assert "問題檢查報告" in line.replies[-1]
+
+
+def test_announcement_is_concise_and_editable(env):
+    """公告只給問題、怎麼改、位置；草稿可以重寫成精簡版或直接修改文字。"""
+    bot, line, client = env
+    seen = []
+    orig = bot.llm.announcement
+    bot.llm.announcement = lambda company, items: (seen.append(items), orig(company, items))[1]
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    iid = issue_by_title(bot, "匯出缺出貨日期")["id"]
+    pipeline.resolve_issue(bot.db, iid, "匯出加上出貨日期", "訂單 → 匯出", datetime(2026, 11, 22, tzinfo=TZ))
+    aid = pipeline.announce_issue(bot.db, bot.llm, bot.systems, iid, datetime(2026, 11, 22, 9, tzinfo=TZ))[0]
+    assert set(seen[-1][0]) == {"problem", "how_fixed", "where"}          # 不再送使用者原話、反映者
+    bot.db.s.update("announcements", aid, {"text": "很長很長的舊公告" * 50})
+    bot.s.admin_web_password = "pw"
+    origin = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=origin)
+    assert "重寫成精簡版" in client.get("/admin/issues?stage=fixed").text
+    client.post(f"/admin/announcements/{aid}/rewrite", data={"next": "/admin/issues"}, headers=origin)
+    assert "很長很長" not in bot.db.announcement(aid)["text"] and "訂單 → 匯出" in bot.db.announcement(aid)["text"]
+    client.post(f"/admin/announcements/{aid}/text", data={"text": "出貨日期已加上 📍 訂單 → 匯出"}, headers=origin)
+    assert bot.db.announcement(aid)["text"] == "出貨日期已加上 📍 訂單 → 匯出"
+    client.post(f"/admin/announcements/{aid}/approve", headers=origin)
+    assert any("出貨日期已加上" in str(p) for p in line.pushes)
+    r = client.post(f"/admin/announcements/{aid}/text", data={"text": "改不了"}, headers=origin)
+    assert r.status_code == 400                                               # 已發送的不能改

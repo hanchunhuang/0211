@@ -609,6 +609,16 @@ def build_router(get_bot: Callable) -> APIRouter:
         db = get_bot().db
         return render(request, "announcements.html", rows=db.announcements()[:200], label=db.group_label)
 
+    @r.post("/announcements/{aid}/text")
+    def announcement_text(aid: int, text: str = Form(...), next: str = Form("")):
+        """手動修改還沒發送的公告文字。"""
+        bot = get_bot()
+        a = bot.db.announcement(aid)
+        if not a or a["status"] not in ("draft", "failed") or not text.strip():
+            raise HTTPException(400, "只能修改還沒發送的草稿")
+        bot.db.s.update("announcements", aid, {"text": text.strip()})
+        return back(_safe_next(next) if next else "/admin/announcements")
+
     @r.post("/announcements/{aid}/{action}")
     def announcement_action(aid: int, action: str, next: str = Form("")):
         bot = get_bot()
@@ -616,6 +626,8 @@ def build_router(get_bot: Callable) -> APIRouter:
             pipeline.send_announcements(bot.db, bot.line, bot.now(), [aid])
         elif action == "skip":
             bot.db.set_announcement_status(aid, "skipped", bot.now())
+        elif action == "rewrite":
+            pipeline.rewrite_announcement(bot.db, bot.llm, aid)
         elif action == "restore":
             a = bot.db.announcement(aid)
             if a and a["status"] == "skipped":

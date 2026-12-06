@@ -12,10 +12,15 @@
     <div style="display:flex;gap:6px">
       <form method="post" action="/admin/announcements/{{ a.id }}/approve" onsubmit="return confirm('確定推播到「{{ label(a.group_id) }}」群組？')"><button class="primary">發送到群組</button></form>
       <form method="post" action="/admin/announcements/{{ a.id }}/skip" onsubmit="return confirm('略過後，這則草稿裡的問題不會再為這個群組產生公告。確定？')"><button>略過</button></form>
+      <form method="post" action="/admin/announcements/{{ a.id }}/rewrite"><button title="用 AI 重寫成精簡版（會使用少量額度）">✂️ 精簡版</button></form>
     </div>{% elif a.status == 'skipped' %}
     <form method="post" action="/admin/announcements/{{ a.id }}/restore"><button>改回草稿</button></form>{% endif %}
   </div>
-  <div class="msg" style="margin-top:8px">{{ a.text }}</div>
+  {% if a.status in ('draft', 'failed') %}
+  <form method="post" action="/admin/announcements/{{ a.id }}/text" style="margin-top:8px">
+    <textarea name="text" required style="min-height:140px" aria-label="公告文字">{{ a.text }}</textarea>
+    <button>儲存文字</button> <span class="sub">直接修改後儲存，再按「發送到群組」</span></form>
+  {% else %}<div class="msg" style="margin-top:8px">{{ a.text }}</div>{% endif %}
   {% if a.error %}<div class="sub" style="color:var(--bad)">{{ a.error }}</div>{% endif %}
 </div>
 {% else %}<div class="card empty">還沒有公告。</div>{% endfor %}

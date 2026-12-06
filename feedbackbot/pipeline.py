@@ -1004,17 +1004,7 @@ def prepare_announcements(db: DB, llm: LLM, settings: Settings, now: datetime | 
             todo = [i for i in db.issues_for_group(g["id"]) if i["status"] == "resolved" and i["id"] not in done]
             if not todo:
                 continue
-            items = []
-            for i in todo:
-                mine = [f for f in db.issue_feedback(i["id"]) if f["group_id"] == g["id"]]
-                items.append({
-                    "system": systems.name(i.get("system_id")),
-                    "problem": i["title"],
-                    "what_users_said": [{"reporter": f["reporter"], "detail": f["detail"]} for f in mine],
-                    "how_fixed": i["resolution_note"],
-                    "where": i["resolution_location"],
-                })
-            text = llm.announcement(db.group_label(g["id"]), items)
+            text = llm.announcement(db.group_label(g["id"]), announce_items(todo))
             res.draft_ids.append(db.add_announcement(g["id"], day, text, [i["id"] for i in todo], now))
 
         res.admin_summary = _admin_announce_summary(db, res, settings.auto_push, settings.public_base_url)
@@ -1057,6 +1047,24 @@ def _admin_announce_summary(db: DB, res: AnnounceResult, auto_push: bool, base_u
     return "\n".join(parts)
 
 
+def announce_items(issues: list[dict]) -> list[dict]:
+    """寫公告用的資料：只給問題、怎麼改、位置（公告要精簡，也省 AI 額度）。"""
+    return [{"problem": i["title"], "how_fixed": i.get("resolution_note") or "", "where": i.get("resolution_location") or ""}
+            for i in issues]
+
+
+def rewrite_announcement(db: DB, llm: LLM, ann_id: int) -> bool:
+    """把還沒發送的公告草稿重寫成精簡版（會使用少量 AI 額度）。"""
+    a = db.announcement(ann_id)
+    if not a or a["status"] not in ("draft", "failed"):
+        return False
+    issues = [x for x in (db.issue(i) for i in json.loads(a["issue_ids"])) if x]
+    if not issues:
+        return False
+    db.s.update("announcements", int(ann_id), {"text": llm.announcement(db.group_label(a["group_id"]), announce_items(issues))})
+    return True
+
+
 def announcement_groups(db: DB, issue_id: int) -> list[dict]:
     """這個問題要發公告的群組：提出過這個問題、機器人還在、而且不是「不收集／只歸納」的群組。"""
     out = []
@@ -1076,12 +1084,7 @@ def announce_issue(db: DB, llm: LLM, systems: Systems, issue_id: int, now: datet
     for g in announcement_groups(db, issue_id):
         if issue_id in (db.announced_issue_ids(g["id"]) | db.pending_issue_ids(g["id"])):
             continue
-        mine = [f for f in db.issue_feedback(issue_id) if f["group_id"] == g["id"]]
-        text = llm.announcement(db.group_label(g["id"]), [{
-            "system": systems.name(i.get("system_id")), "problem": i["title"],
-            "what_users_said": [{"reporter": f["reporter"], "detail": f["detail"]} for f in mine],
-            "how_fixed": i.get("resolution_note"), "where": i.get("resolution_location"),
-        }])
+        text = llm.announcement(db.group_label(g["id"]), announce_items([i]))
         drafts.append(db.add_announcement(g["id"], now.strftime("%Y-%m-%d"), text, [issue_id], now))
     return drafts
 
