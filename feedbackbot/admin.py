@@ -307,6 +307,7 @@ def build_router(get_bot: Callable) -> APIRouter:
     def issues(request: Request, stage: str = "need", kind: str = "", group: str = "", system: str = "",
                days: str = "30", scope: str = "", checked: int = 0):
         bot = get_bot()
+        pipeline.dedupe_drafts(bot.db, bot.now())
         board = issue_board(bot.db, bot.systems, bot.now(), stage, kind, group, system, days, scope)
         here = str(request.url.path) + (f"?{request.url.query}" if request.url.query else "")
         return render(request, "issues.html", board=board, stage=board["stage"], kind=kind, group=group,
@@ -448,13 +449,11 @@ def build_router(get_bot: Callable) -> APIRouter:
     @r.get("/systems", response_class=HTMLResponse)
     def systems_list(request: Request):
         bot = get_bot()
-        data = Snapshot(bot.db)
         rows = []
         for sid, name in bot.systems.options():
             ch = bot.db.changes(sid)
             rows.append({"id": sid, "name": name, "changes": len(ch), "last": ch[0]["date"] if ch else "",
-                         "open": sum(1 for i in data.issues if (i.get("system_id") or "unknown") == sid
-                                     and i["status"] not in CLOSED)})
+                         "synced": bot.db.get_kv(f"last_update_commit:{sid}") or ""})
         return render(request, "systems.html", rows=rows)
 
     @r.get("/systems/{sid}", response_class=HTMLResponse)
@@ -463,14 +462,11 @@ def build_router(get_bot: Callable) -> APIRouter:
         if not bot.systems.valid(sid):
             raise HTTPException(404)
         db = bot.db
-        open_issues = [i for i in db.open_issues() if (i.get("system_id") or "unknown") == sid]
         return render(request, "system.html", sid=sid, name=bot.systems.name(sid), changes=db.changes(sid),
                       update_prompt=pipeline.update_prompt(db, bot.systems, sid, bot.now()),
-                      check_prompt=pipeline.check_prompt(db, bot.systems, sid, bot.now()),
-                      last_check=json.loads(db.get_kv(f"last_check:{sid}") or "{}"),
                       last_commit=db.get_kv(f"last_update_commit:{sid}") or "",
                       last_update_at=db.get_kv(f"last_update_at:{sid}") or "",
-                      open_issues=open_issues, applied=applied, summary=db.get_kv(f"system_summary:{sid}") or "",
+                      applied=applied, summary=db.get_kv(f"system_summary:{sid}") or "",
                       summary_at=db.get_kv(f"system_summary_at:{sid}") or "",
                       pending=db.get_kv(f"system_summary_pending:{sid}") == "1")
 
@@ -606,7 +602,9 @@ def build_router(get_bot: Callable) -> APIRouter:
     # ------------------------------------------------------------ 公告
     @r.get("/announcements", response_class=HTMLResponse)
     def announcements(request: Request):
-        db = get_bot().db
+        bot = get_bot()
+        db = bot.db
+        pipeline.dedupe_drafts(db, bot.now())
         return render(request, "announcements.html", rows=db.announcements()[:200], label=db.group_label)
 
     @r.post("/announcements/{aid}/text")
@@ -626,6 +624,7 @@ def build_router(get_bot: Callable) -> APIRouter:
             pipeline.send_announcements(bot.db, bot.line, bot.now(), [aid])
         elif action == "skip":
             bot.db.set_announcement_status(aid, "skipped", bot.now())
+            pipeline.dedupe_drafts(bot.db, bot.now())
         elif action == "rewrite":
             pipeline.rewrite_announcement(bot.db, bot.llm, aid)
         elif action == "restore":

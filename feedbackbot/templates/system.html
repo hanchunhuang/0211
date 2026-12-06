@@ -1,14 +1,13 @@
 {% extends "base.html" %}
-{% block title %}{{ name }}｜回饋後台{% endblock %}
+{% block title %}{{ name }}｜系統紀錄｜回饋後台{% endblock %}
 {% block body %}
-<p class="sub"><a href="/admin/systems">系統</a> ／ {{ sid }}</p>
+<p class="sub"><a href="/admin/systems">系統紀錄</a> ／ {{ sid }}</p>
 <h1>{{ name }}</h1>
-{% if applied %}<div class="card" style="margin-bottom:12px;border-color:var(--good)">✅ 報告已套用：勾選的問題已標記完成，內容已記入下方的修改紀錄。</div>{% endif %}
-<p><a href="/admin/fixes/new">＋ 上傳修改回報／更新報告</a>　<a href="/admin/systems/{{ sid }}/changelog.md">⬇ 下載完整修改紀錄（.md）</a>
-  　<a href="/admin/issues?system={{ sid }}">這個系統的問題</a></p>
+{% if applied %}<div class="card" style="margin-bottom:12px;border-color:var(--good)">✅ 報告已套用：內容已記入下方的修改紀錄。</div>{% endif %}
+<p><a href="/admin/fixes/new">＋ 上傳修改回報／更新報告</a>　<a href="/admin/systems/{{ sid }}/changelog.md">⬇ 下載完整修改紀錄（.md）</a></p>
 
+<h2>同步開發團隊的修改</h2>
 <div class="card" style="margin-bottom:16px">
-  <strong>同步開發團隊的修改</strong>
   <p class="sub" style="margin:4px 0 8px">
     {% if last_commit %}上次同步到 commit <code>{{ last_commit }}</code>（{{ last_update_at | t }}）。{% else %}還沒有同步過，第一次會整理最近 30 天的修改。{% endif %}
     步驟：① 在你電腦上這個系統的資料夾執行 <code>claude</code>　② 貼上下面的指令　③ 把產生的 <code>update-report-日期.md</code> 上傳到 <a href="/admin/fixes/new">上傳報告</a>
@@ -22,22 +21,7 @@
     <a href="/admin/fixes/new" style="margin-left:10px">上傳報告 →</a></p>
 </div>
 
-<div class="card" id="check" style="margin-bottom:16px">
-  <strong>🔍 用最新程式比對問題</strong>
-  <p class="sub" style="margin:4px 0 8px">
-    不管上次同步到哪裡、也不分群組：Claude Code 會 git pull 最新版，逐一判斷 {{ open_issues | length }} 個未完成問題「已解決／部分解決／未解決」。
-    {% if last_check.at %}上次檢查：{{ last_check.at | t }}{% if last_check.version %}（版本 <code>{{ last_check.version }}</code>）{% endif %}。{% endif %}
-    步驟：① 在這個系統的資料夾執行 <code>claude</code>　② 貼上指令　③ 把 <code>issue-check-日期.md</code> 上傳到 <a href="/admin/fixes/new">上傳報告</a>
-  </p>
-  <textarea id="ckprompt" hidden readonly>{{ check_prompt }}</textarea>
-  <p style="margin-bottom:0"><button class="primary" type="button" onclick="(function(b){var t=document.getElementById('ckprompt');
-    (navigator.clipboard ? navigator.clipboard.writeText(t.value) : Promise.reject()).then(function(){b.textContent='已複製 ✓'},
-    function(){t.hidden=false;t.select();document.execCommand('copy');t.hidden=true;b.textContent='已複製 ✓'});})(this)">複製比對指令</button>
-    <a href="/admin/fixes/new" style="margin-left:10px">上傳報告 →</a></p>
-</div>
 
-<div class="grid2">
-  <div>
     <h2>系統現況摘要</h2>
     <div class="card">
       {% if pending %}<meta http-equiv="refresh" content="15"><strong>⏳ 整理中…</strong> <span class="sub">約 1 分鐘，這頁會自動重新整理。</span>
@@ -46,6 +30,7 @@
       {% if not pending %}<form method="post" action="/admin/systems/{{ sid }}/summary" style="margin-top:8px">
         <button>{{ '重新整理摘要' if summary else '整理系統現況摘要' }}</button> <span class="sub">會使用 AI 額度</span></form>{% endif %}
     </div>
+
 
     <h2>修改紀錄（{{ changes | length }}）</h2>
     {% for c in changes %}
@@ -56,14 +41,4 @@
       <pre class="report">{{ c.md }}</pre>
     </details>
     {% else %}<div class="card empty">還沒有修改紀錄。</div>{% endfor %}
-  </div>
-  <div>
-    <h2>未完成問題（{{ open_issues | length }}）</h2>
-    <div class="card">
-      {% for i in open_issues %}<div style="margin-bottom:6px"><a href="/admin/issues/{{ i.id }}">#{{ i.id }} {{ i.title }}</a>
-        <span class="pill {{ i.status }}">{{ STATUS_ZH.get(i.status) }}</span></div>
-      {% else %}<div class="empty">沒有未完成的問題 🎉</div>{% endfor %}
-    </div>
-  </div>
-</div>
 {% endblock %}

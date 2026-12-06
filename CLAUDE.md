@@ -63,7 +63,7 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 | `messages` | 流水號 id；`group_id`、`display_name`、`kind`（text／image／file）、`text`、`image_ref`、`created_at`、`processed` |
 | `feedback` | 從訊息萃取的回饋；`group_id`、`issue_id`、`system_id`、`kind`、`title`、`detail`、`reporter`、`asked_at`（實際提問時間，報表用）、`digest_date` |
 | `issues` | 問題；`system_id`、`status`（open 待處理／collected 已歸納／analyzed／in_progress 處理中／resolved／wontfix／merged）、`status_changed_at`、`resolution_note`（怎麼改的）、`resolution_location`（在哪裡）、`resolved_at`、`notes`（協作備註 JSON）、`code_check`（最新程式檢查結果 JSON）、`merged_into` |
-| `announcements` | 公告草稿；`status`：draft／sent／skipped（管理者略過＝不再提醒）／failed（舊資料可能有 replaced）。已有待發草稿的問題不會再產生新草稿（`pending_issue_ids`） |
+| `announcements` | 公告草稿；`status`：draft／sent／skipped（管理者略過＝不再提醒）／replaced（重複草稿自動作廢）／failed。已有待發草稿的問題不會再產生新草稿（`pending_issue_ids`）；`pipeline.dedupe_drafts` 每個群組只留涵蓋最多問題的草稿（開問題頁、公告頁、略過、發送前都會執行） |
 | `changes` | 系統修改紀錄（修改回報、更新報告、手動完成） |
 | `kv` | 雜項：`last_update_commit:{系統}`、`system_summary:{系統}` 等 |
 
@@ -84,7 +84,7 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 ## 後台頁面（選單順序）
 
 總覽 → 單位報表（每天／每月各單位提出與解決的問題，可下載 CSV）→ 問題（以日期為主的看板，見下）→ 原始訊息（中心分頁、月份、下載當月 CSV）
-→ 系統（修改紀錄、上傳報告、給 Claude Code 的同步指令、現況摘要）→ 公告 → 單位（群組設定：中心名稱、使用系統、處理方式）。
+→ 系統紀錄（只放三樣：同步開發團隊的修改、現況摘要、修改紀錄；處理問題一律在問題頁）→ 公告 → 單位（群組設定：中心名稱、使用系統、處理方式）。
 
 ### 問題頁（`admin.issue_board` + `issues.html`）
 
@@ -99,9 +99,9 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 
 - `# 修改回報`：處理完特定問題後回報。每個問題一段 `## #編號 標題`，含「怎麼改的」「在哪裡」；另可有「技術說明」「注意事項」。
 - `# 系統更新報告`：開發團隊改了程式後，用 Claude Code 依 git 紀錄整理。`## 變更項目` 下每項 `### N. 標題`，含類型、說明、位置、相關問題、commit、技術說明。
-  「系統」頁會產生給 Claude Code 的完整指令（含上次同步的 commit 與未解決問題）。
+  「系統紀錄」頁會產生給 Claude Code 的完整指令（含上次同步的 commit 與未解決問題）。
 - `# 問題檢查報告`：不分群組、不管上次同步到哪：Claude Code `git pull` 最新版後，逐一判斷該系統所有未完成問題
-  「已解決／部分解決／未解決／無法判斷」（`pipeline.check_prompt`；問題頁上方每個系統一個按鈕直接複製，取自 `/admin/systems/{id}/check-prompt.txt`；系統頁也有）。每題 `## #編號 標題`，含結果、怎麼改的、在哪裡、判斷依據、commit。
+  「已解決／部分解決／未解決／無法判斷」（`pipeline.check_prompt`；問題頁上方每個系統一個按鈕直接複製，取自 `/admin/systems/{id}/check-prompt.txt`）。每題 `## #編號 標題`，含結果、怎麼改的、在哪裡、判斷依據、commit。
   上傳後（`/admin/checks/apply` 或 LINE 私訊貼上）：勾選的已解決問題標記完成 → 進入「待公告」；每題的結果存在 issue 的 `code_check`（JSON），
   未結案的加一則協作備註，問題頁顯示 🔍 檢查結果；記入修改紀錄（`kind: check`），`kv` 記 `last_check:{系統}`。
 

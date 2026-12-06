@@ -1065,6 +1065,28 @@ def rewrite_announcement(db: DB, llm: LLM, ann_id: int) -> bool:
     return True
 
 
+def dedupe_drafts(db: DB, now: datetime) -> list[int]:
+    """同一個群組的重複草稿自動作廢（標記 replaced）：
+    每個群組保留涵蓋最多問題（一樣多時最新）的草稿；內容的問題都已經發送／略過、或都包含在保留的草稿裡的，就作廢。
+    回傳作廢的草稿編號。"""
+    by_group: dict[str, list[dict]] = {}
+    for a in db.announcements():
+        by_group.setdefault(a["group_id"], []).append(a)
+    voided = []
+    for anns in by_group.values():
+        covered = {i for a in anns if a["status"] in ("sent", "skipped") for i in json.loads(a["issue_ids"])}
+        pending = [a for a in anns if a["status"] in ("draft", "failed")]
+        # 保留涵蓋最多問題的草稿；一樣多時保留最新的
+        for a in sorted(pending, key=lambda a: (len(json.loads(a["issue_ids"])), a["id"]), reverse=True):
+            ids = set(json.loads(a["issue_ids"]))
+            if ids and ids <= covered:
+                db.set_announcement_status(a["id"], "replaced", now)
+                voided.append(a["id"])
+            else:
+                covered |= ids
+    return voided
+
+
 def announcement_groups(db: DB, issue_id: int) -> list[dict]:
     """這個問題要發公告的群組：提出過這個問題、機器人還在、而且不是「不收集／只歸納」的群組。"""
     out = []
@@ -1092,6 +1114,7 @@ def announce_issue(db: DB, llm: LLM, systems: Systems, issue_id: int, now: datet
 def send_announcements(db: DB, line, now: datetime, ids: list[int] | None = None) -> list[tuple[int, str]]:
     """推播草稿。回傳 [(草稿編號, 結果)]。"""
     results = []
+    dedupe_drafts(db, now)      # 先作廢重複的草稿，避免同一個群組收到兩次
     for d in db.drafts():
         if ids and d["id"] not in ids:
             continue

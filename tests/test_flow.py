@@ -1058,7 +1058,9 @@ def test_issue_check_report_from_latest_code(env):
     assert "用最新程式比對問題" in client.get("/admin/issues").text
     txt = client.get(f"/admin/systems/{sid}/check-prompt.txt").text      # 問題頁按鈕直接複製
     assert txt == prompt and client.get("/admin/systems/nope/check-prompt.txt").status_code == 404
-    assert "複製比對指令" in client.get(f"/admin/systems/{sid}").text
+    page = client.get(f"/admin/systems/{sid}").text                 # 系統紀錄只留三樣
+    assert "同步開發團隊的修改" in page and "系統現況摘要" in page and "修改紀錄" in page
+    assert "比對" not in page and "未完成問題" not in page
     md = f"""# 問題檢查報告
 - 系統：{sid}
 - 檢查版本：9f3e21a
@@ -1120,3 +1122,30 @@ def test_announcement_is_concise_and_editable(env):
     assert any("出貨日期已加上" in str(p) for p in line.pushes)
     r = client.post(f"/admin/announcements/{aid}/text", data={"text": "改不了"}, headers=origin)
     assert r.status_code == 400                                               # 已發送的不能改
+
+
+def test_duplicate_drafts_for_same_group_are_voided(env):
+    """同一個群組的重複草稿自動作廢：只留最新一則；發送後內容重複的舊草稿也作廢，不會發兩次。"""
+    bot, line, client = env
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"), text_ev(GA, "U3", "可以加庫存提醒嗎"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    a, b = issue_by_title(bot, "匯出缺出貨日期")["id"], issue_by_title(bot, "低庫存提醒")["id"]
+    now = datetime(2026, 11, 22, 9, tzinfo=TZ)
+    for iid in (a, b):
+        pipeline.resolve_issue(bot.db, iid, "已修好", "訂單 → 匯出", now)
+    # 模擬舊版留下的重複草稿：兩則都含 #a、#b，另一則只有 #a
+    old1 = bot.db.add_announcement(GA, "2026-11-22", "舊的 1", [a], now)
+    old2 = bot.db.add_announcement(GA, "2026-11-22", "舊的 2", [a, b], now)
+    new = bot.db.add_announcement(GA, "2026-11-23", "新的", [a, b], now)
+    other = bot.db.add_announcement(GB, "2026-11-23", "別的群組", [a], now)
+    assert set(pipeline.dedupe_drafts(bot.db, now)) == {old1, old2}
+    assert bot.db.announcement(new)["status"] == "draft" and bot.db.announcement(other)["status"] == "draft"
+    # LINE /approve 全部：同一個群組只發一次
+    extra = bot.db.add_announcement(GA, "2026-11-22", "又一則舊的", [b], now)
+    assert bot.db.announcement(extra)["id"] > new                  # 編號比較新，但內容已包含在待發草稿裡
+    pipeline.send_announcements(bot.db, line, now)
+    assert sum(1 for to, _ in line.pushes if to == GA) == 1
+    assert bot.db.announcement(new)["status"] == "sent" and bot.db.announcement(extra)["status"] == "replaced"
+    bot.s.admin_web_password = "pw"
+    client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
+    assert "已被新草稿取代" in client.get("/admin/announcements").text
