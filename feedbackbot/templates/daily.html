@@ -23,6 +23,19 @@
     <li>判斷已解決的問題會直接標記完成，到「<a href="/admin/issues?stage=fixed">問題 → 待公告</a>」產生公告、發送到群組。</li>
   </ol>
 </details>
+<details class="card howto" style="margin-bottom:12px;padding:10px 14px" id="team">
+  <summary><b>協作夥伴用自己的 Claude 比對</b> <span class="sub">下載未解決問題 → 交給 Claude → 上傳結果</span></summary>
+  <ol style="margin:8px 0 0;padding-left:20px">
+    <li>下載未解決問題清單（附給 Claude 的指示）：
+      <form method="get" action="/admin/daily/issues.md" style="display:inline-flex;gap:6px;flex-wrap:wrap;margin:4px 0">
+        <select name="system" aria-label="系統"><option value="">全部系統</option>
+          {% for sid, sname in sys_options %}<option value="{{ sid }}">{{ sname | shortname }}</option>{% endfor %}</select>
+        <button>⬇️ 下載 .md</button></form></li>
+    <li>在自己電腦的系統資料夾開 Claude Code，把檔案交給它，例如：<br><code>請照 ~/Downloads/david-open-issues-xxxx.md 的指示比對</code><br>
+      Claude 會 <code>git pull</code> 最新版、逐題判斷哪些已解決（怎麼解、在哪裡、誰改的、哪天改的），整理新功能，產生 <code>david-report-系統-日期.md</code>。</li>
+    <li><a href="/admin/fixes/new">上傳比對結果</a>（選擇 .md 檔或貼上；一個檔案可以有好幾個系統），檢查後按「確認套用」。</li>
+  </ol>
+</details>
 <form class="filters" method="get">
   <select name="month" aria-label="月份">{% for m in months %}<option value="{{ m }}" {{ 'selected' if m == board.month }}>{{ m }}</option>{% endfor %}</select>
   <select name="system" aria-label="系統"><option value="">全部系統</option>
@@ -43,11 +56,11 @@
     <div class="hd"><b>{{ sysname(x.system_id) | shortname }}</b>
       <span class="sub">{% if x.no_update %}今日無更新{% elif x.range %}git：<code>{{ x.range }}</code>{% endif %}・解決 {{ x.resolved | length }}・新功能 {{ x.features | length }}{% if x.runs and x.runs > 1 %}・執行 {{ x.runs }} 次{% endif %}</span></div>
     {% for r in x.resolved %}<div class="ditem">✅ <a href="/admin/issues/{{ r.id }}">#{{ r.id }} {{ r.title }}</a>
-      <div class="where">怎麼解：{{ r.how }}{% if r.where %}<br>📍 {{ r.where }}{% endif %}</div></div>{% endfor %}
+      <div class="where">怎麼解：{{ r.how }}{% if r.where %}<br>📍 {{ r.where }}{% endif %}{% if r.by or r.fixed_at %}<br>👤 {{ r.by }}{% if r.fixed_at %}・{{ r.fixed_at }} 修改{% endif %}{% endif %}</div></div>{% endfor %}
     {% for r in x.partial %}<div class="ditem">🟡 部分解決 <a href="/admin/issues/{{ r.id }}">#{{ r.id }} {{ r.title }}</a>
       {% if r.how or r.basis %}<div class="where">{{ r.how }}{% if r.basis %}（{{ r.basis }}）{% endif %}</div>{% endif %}</div>{% endfor %}
     {% for f in x.features %}<div class="ditem">✨ 新功能：{{ f.title }}
-      <div class="where">{{ f.how }}{% if f.where %}<br>📍 {{ f.where }}{% endif %}</div></div>{% endfor %}
+      <div class="where">{{ f.how }}{% if f.where %}<br>📍 {{ f.where }}{% endif %}{% if f.by or f.fixed_at %}<br>👤 {{ f.by }}{% if f.fixed_at %}・{{ f.fixed_at }}{% endif %}{% endif %}</div></div>{% endfor %}
     {% for f in x.others %}<div class="ditem">🔧 {{ f.title }}{% if f.how %}<div class="where">{{ f.how }}{% if f.where %}・📍 {{ f.where }}{% endif %}</div>{% endif %}</div>{% endfor %}
   </div>
   {% endfor %}

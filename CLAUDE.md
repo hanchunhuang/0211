@@ -106,6 +106,11 @@ Eva 手動在 Mac 執行 `python3 ~/feedback-bot/tools/david_sync.py`（`--check
 伺服器端點（帶 `X-Task-Token`）：`GET /sync/status`、`GET /sync/prompt/{系統}?since=&head=`（`pipeline.daily_prompt`）、`POST /sync/report`。
 套用：已解決 → 直接 `resolve_issue`（進入待公告）＋備註；部分解決 → 備註；其他未解決問題記下 `code_check.version`；
 新功能／其他修改依日期存進 `daily_updates`；`kv last_update_commit:{系統}` 更新成這次的版本（系統紀錄頁的同步點也跟著更新）。
+每項可附「修改人」「修改日期」（照 commit 作者與日期），存在 issue 的 `fixed_by`／`fixed_on` 與 `daily_updates` 各項，`reopen_issue` 會清掉。
+
+**協作夥伴（不用 Mac 工具）**：「每日更新」頁 ⬇️ 下載 `/admin/daily/issues.md?system=`（`pipeline.team_prompt`：全部或單一系統的未解決問題＋給 Claude 的指示，
+含上次比對版本）→ 夥伴在自己的系統資料夾交給 Claude（會 git pull、只讀）→ 產生 `# 每日更新報告`（一個檔可有多個系統，`fixreport.split_daily`）
+→ 「上傳報告」頁上傳 → `/admin/daily/apply`（`pipeline.apply_daily_reports`）。
 
 ## 回報 Markdown（格式定義在 `fixreport.py`；都可以在「上傳報告」頁手動貼上，當作備用）
 

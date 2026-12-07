@@ -101,6 +101,7 @@
       {% if i.status in ('resolved', 'wontfix') %}
         <p class="msg">{{ i.resolution_note or '' }}</p>
         {% if i.resolution_location %}<p class="sub">位置：{{ i.resolution_location }}</p>{% endif %}
+        {% if i.fixed_by or i.fixed_on %}<p class="sub">修改人：{{ i.fixed_by or '—' }}{% if i.fixed_on %}・修改日期：{{ i.fixed_on }}{% endif %}</p>{% endif %}
         {% if commits %}<p class="sub">commit：{{ commits | join(', ') }}（{{ '自動配對' if i.auto_resolved else '手動' }}）</p>{% endif %}
         <p class="sub">{{ i.resolved_at | t }}</p>
         <form method="post" action="/admin/issues/{{ i.id }}/status"><input type="hidden" name="action" value="reopen"><button>改回未完成</button></form>

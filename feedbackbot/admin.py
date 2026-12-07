@@ -402,10 +402,11 @@ def build_router(get_bot: Callable) -> APIRouter:
     @r.post("/fixes/check", response_class=HTMLResponse)
     def fix_check(request: Request, md: str = Form(...)):
         bot = get_bot()
-        if fixreport.is_daily_report(md):
-            rep = fixreport.parse_daily(md)
-            return render(request, "fix_new.html", md=md, blank="", check=None, upd=None, daily=rep,
-                          daily_sid=pipeline._match_system(bot.systems, rep.system))
+        if fixreport.has_daily_report(md):     # 可以一次貼好幾個系統的報告
+            reps = [fixreport.parse_daily(x) for x in fixreport.split_daily(md)]
+            dailies = [{"rep": r, "sid": pipeline._match_system(bot.systems, r.system)} for r in reps]
+            return render(request, "fix_new.html", md=md, blank="", check=None, upd=None, dailies=dailies,
+                          daily_ok=all(not d["rep"].errors and d["sid"] for d in dailies))
         if fixreport.is_check_report(md):
             return render(request, "fix_new.html", md=md, blank="", check=None, upd=None,
                           chk=pipeline.check_issue_check(bot.db, bot.systems, md), RESULTS=fixreport.RESULTS)
@@ -517,14 +518,27 @@ def build_router(get_bot: Callable) -> APIRouter:
         board = daily_board(bot.db, bot.systems, bot.now(), month, system)
         return render(request, "daily.html", board=board, system=system, months=_month_options(bot.db, bot.now()))
 
+    @r.get("/daily/issues.md")
+    def daily_issues_md(system: str = ""):
+        """下載給協作夥伴的檔案：未解決的問題＋給 Claude 的比對指示。"""
+        bot = get_bot()
+        sids = [sid for sid, _ in bot.systems.options() if not system or sid == system]
+        if not sids:
+            raise HTTPException(404)
+        name = f"david-open-issues-{bot.now().strftime('%Y%m%d')}{'-' + system if system else ''}.md"
+        return Response(pipeline.team_prompt(bot.db, bot.systems, sids, bot.now()), media_type="text/markdown; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
     @r.post("/daily/apply")
     def daily_apply(request: Request, md: str = Form(...)):
         bot = get_bot()
-        res = pipeline.apply_daily_report(bot.db, bot.systems, md, bot.now(),
-                                          unquote(request.cookies.get("fbot_author", "")))
-        if not res.ok:
-            raise HTTPException(400, "；".join(res.errors))
-        return back(f"/admin/daily?month={res.date[:7]}#d{res.date}")
+        results = pipeline.apply_daily_reports(bot.db, bot.systems, md, bot.now(),
+                                               unquote(request.cookies.get("fbot_author", "")))
+        bad = [e for res in results for e in res.errors]
+        if not results or bad:
+            raise HTTPException(400, "；".join(bad) or "沒有每日更新報告")
+        date = max(res.date for res in results)
+        return back(f"/admin/daily?month={date[:7]}#d{date}")
 
     @r.get("/unit-report", response_class=HTMLResponse)
     def unit_report(request: Request, period: str = "month", date: str = "", group: str = ""):

@@ -1221,6 +1221,84 @@ def test_daily_update_sync_api_and_tab(env):
     assert client.post("/sync/report", content=b"# not a report", headers=H).json()["ok"] is False
 
 
+def test_team_download_and_multi_system_upload(env, tmp_path):
+    """協作：後台下載未解決問題（給 Claude 的指示）→ 夥伴的 Claude 產生多個系統的報告 → 一次上傳，記下修改人與日期。"""
+    bot, line, client = env
+    (tmp_path / "systems.json").write_text(json.dumps([
+        {"id": "daycare", "name": "日照系統", "repo": "hokiya/daycare"},
+        {"id": "pharma", "name": "藥師雜誌", "repo": "hokiya/pharma"},
+    ], ensure_ascii=False), encoding="utf-8")
+    bot.s.systems_file = str(tmp_path / "systems.json")
+    from feedbackbot.systems import Systems
+    bot.systems = Systems.from_settings(bot.s)
+    bot.llm.system_for = {"匯出": "daycare", "庫存": "daycare"}
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"), text_ev(GA, "U3", "可以加庫存提醒嗎"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    bot.now = lambda: datetime(2026, 12, 7, 9, 0, tzinfo=TZ)
+    export, stock = issue_by_title(bot, "匯出缺出貨日期"), issue_by_title(bot, "低庫存提醒")
+    sid = export["system_id"]
+    other = next(x for x, _ in bot.systems.options() if x != sid)
+    bot.s.admin_web_password = "pw"
+    origin = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=origin)
+    assert "協作夥伴用自己的 Claude 比對" in client.get("/admin/daily").text
+    r = client.get("/admin/daily/issues.md")
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    assert f"#{export['id']}" in r.text and "git pull" in r.text and "修改人" in r.text and other in r.text
+    one = client.get(f"/admin/daily/issues.md?system={sid}").text
+    assert f"代號 {sid}" in one and f"代號 {other}" not in one
+    assert client.get("/admin/daily/issues.md?system=nope").status_code == 404
+    md = f"""好的，以下是比對結果：
+
+```markdown
+# 每日更新報告
+- 系統：{sid}
+- 日期：2026-12-07
+- commit 範圍：825b011a..9f3e21a
+- 檢查版本：9f3e21a
+
+## 已解決的問題
+### #{export['id']} 匯出缺出貨日期
+- 怎麼解：匯出 Excel 多了出貨日期欄位
+- 在哪裡：訂單管理 → 匯出 Excel
+- 修改人：王小明
+- 修改日期：2026-12-05
+- 判斷依據：OrderExport.php
+- commit：9f3e21a
+
+## 新功能
+### 1. 排班表可匯出 Excel
+- 說明：排班表可以匯出成 Excel
+- 在哪裡：排班 → 匯出
+- 修改人：陳大華
+- 修改日期：2026-12-06
+```
+
+# 每日更新報告
+- 系統：{other}
+- 日期：2026-12-07
+- commit 範圍：無更新
+- 檢查版本：abc1234
+
+## 已解決的問題
+（無）
+"""
+    page = client.post("/admin/fixes/check", data={"md": md}, headers=origin).text
+    assert "2 個系統" in page and "王小明" in page and "確認套用" in page
+    r = client.post("/admin/daily/apply", data={"md": md}, headers=origin, follow_redirects=False)
+    assert r.status_code == 303
+    i = bot.db.issue(export["id"])
+    assert i["status"] == "resolved" and i["fixed_by"] == "王小明" and i["fixed_on"] == "2026-12-05"
+    assert "王小明" in client.get(f"/admin/issues/{export['id']}").text
+    assert bot.db.daily("2026-12-07", other)["no_update"]
+    page = client.get("/admin/daily?month=2026-12").text
+    assert "王小明" in page and "陳大華" in page and "2026-12-05 修改" in page
+    pipeline.reopen_issue(bot.db, export["id"], bot.now())
+    assert not bot.db.issue(export["id"]).get("fixed_by")
+    bad = client.post("/admin/fixes/check", data={"md": "# 每日更新報告\n- 日期：2026-12-07\n"}, headers=origin).text
+    assert "還不能套用" in bad
+
+
 def test_david_sync_tool_checks_git_folders(tmp_path):
     """Mac 工具：找出系統資料夾、從 origin 判斷 Bitbucket 位置、檢查能不能 git pull、抽出報告。"""
     import importlib.util

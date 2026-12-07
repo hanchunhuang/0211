@@ -402,7 +402,9 @@ def parse_check(text: str) -> ParsedCheck:
 DAILY_HEADER = "# 每日更新報告"
 _DAILY_SECTIONS = (("已解決", "resolved"), ("部分", "partial"), ("新功能", "features"), ("其他", "others"))
 _DAILY_KEYS = {"怎麼解": "how", "怎麼改的": "how", "怎麼改": "how", "說明": "how", "在哪裡": "where", "位置": "where",
-               "判斷依據": "basis", "原因": "basis", "commit": "commits", "Commit": "commits"}
+               "判斷依據": "basis", "原因": "basis", "commit": "commits", "Commit": "commits",
+               "修改人": "by", "維修人員": "by", "修改者": "by", "誰改的": "by", "作者": "by",
+               "修改日期": "fixed_at", "維修日期": "fixed_at", "完成日期": "fixed_at"}
 
 
 @dataclass
@@ -428,6 +430,27 @@ def is_daily_report(text: str) -> bool:
     return (text or "").lstrip().startswith(DAILY_HEADER)
 
 
+def split_daily(text: str) -> list[str]:
+    """一個檔案可以有好幾份「# 每日更新報告」（每個系統一份），依標題切開；第一份之前的文字忽略。"""
+    chunks, cur = [], None
+    for line in (text or "").splitlines():
+        if line.strip().startswith(DAILY_HEADER):
+            if cur is not None:
+                chunks.append("\n".join(cur).strip())
+            cur = [line.strip()]
+        elif cur is not None:
+            if line.strip().startswith("```"):     # Claude 有時會用程式碼區塊包起來
+                continue
+            cur.append(line)
+    if cur is not None:
+        chunks.append("\n".join(cur).strip())
+    return chunks
+
+
+def has_daily_report(text: str) -> bool:
+    return any(line.strip().startswith(DAILY_HEADER) for line in (text or "").splitlines())
+
+
 def parse_daily(text: str) -> ParsedDaily:
     rep = ParsedDaily()
     if not is_daily_report(text):
@@ -448,7 +471,7 @@ def parse_daily(text: str) -> ParsedDaily:
         h3 = re.match(r"^###\s+(.*)$", line)
         if h3 and section:
             heading = h3.group(1).strip()
-            item = {"title": heading, "how": "", "where": "", "basis": "", "commits": []}
+            item = {"title": heading, "how": "", "where": "", "basis": "", "commits": [], "by": "", "fixed_at": ""}
             if section in ("resolved", "partial"):
                 m = re.match(r"^#?(\d+)\b\s*(.*)$", heading)
                 if not m:
@@ -491,7 +514,7 @@ def parse_daily(text: str) -> ParsedDaily:
     placeholder = re.compile(r"^（[^）]*）$")
     for lst in (rep.resolved, rep.partial, rep.features, rep.others):
         for it in lst:
-            for k in ("how", "where", "basis"):
+            for k in ("how", "where", "basis", "by", "fixed_at"):
                 if placeholder.match(it[k]):
                     it[k] = ""
     for lst in ("features", "others"):     # 「（無）」之類的空項目

@@ -830,13 +830,62 @@ def sync_status(db: DB, systems: Systems) -> list[dict]:
     return out
 
 
-def daily_prompt(db: DB, systems: Systems, system_id: str, since: str, head: str, now: datetime) -> str:
-    """給 Claude Code（無互動模式）的指令：比對最新程式與所有未解決問題，整理新功能，輸出每日更新報告。"""
-    open_issues = [i for i in db.open_issues() if (i.get("system_id") or UNKNOWN) == system_id]
+def _open_by_system(db: DB, system_id: str) -> list[dict]:
+    return [i for i in db.open_issues() if (i.get("system_id") or UNKNOWN) == system_id]
+
+
+def _issue_lines(db: DB, issues: list[dict]) -> list[str]:
+    """未解決問題清單（附幾句客戶原話），給 Claude 比對用。"""
     by_issue: dict[int, list[dict]] = {}
     for f in db.all_feedback():
         if f.get("issue_id"):
             by_issue.setdefault(f["issue_id"], []).append(f)
+    if not issues:
+        return ["（沒有）"]
+    lines = []
+    for i in issues:
+        lines.append(f"- #{i['id']} {i['title']}：{(i.get('summary') or '')[:120]}")
+        for f in by_issue.get(i["id"], [])[:3]:
+            lines.append(f"  - 客戶原話：{(f.get('detail') or '')[:120]}")
+    return lines
+
+
+_COMPARE_RULES = [
+    "- 確實在程式裡看得到修正才算「已解決」；只解決一部分的列在「部分解決」；沒解決或不確定的不要列。",
+    "- 「怎麼解」用使用者（各單位行政、照服員等）看得懂的一句話；「在哪裡」寫使用者在系統哪裡看得到（用 → 連接）。",
+    "- 「判斷依據」寫看了哪些檔案／commit（給內部參考）。",
+    "- 「修改人」「修改日期」照做出這個修正的 commit 填（git log --format='%h %an %ad' --date=short）；看不出來就寫（不確定）。",
+]
+
+
+def _daily_format(system_id: str, today: str, rng: str, head: str) -> list[str]:
+    return [
+        fixreport.DAILY_HEADER,
+        f"- 系統：{system_id}",
+        f"- 日期：{today}",
+        f"- commit 範圍：{rng}",
+        f"- 檢查版本：{head}",
+        "",
+        "## 已解決的問題",
+        "### #編號 問題標題",
+        "- 怎麼解：", "- 在哪裡：", "- 修改人：", "- 修改日期：", "- 判斷依據：", "- commit：",
+        "",
+        "## 部分解決的問題",
+        "### #編號 問題標題",
+        "- 說明：（已經改善的部分）", "- 判斷依據：（還缺什麼）", "- 修改人：", "- 修改日期：",
+        "",
+        "## 新功能",
+        "### 1. 功能名稱",
+        "- 說明：", "- 在哪裡：", "- 修改人：", "- 修改日期：", "- commit：",
+        "",
+        "## 其他修改",
+        "### 1. 修改名稱",
+        "- 說明：", "- 在哪裡：", "- 修改人：", "- 修改日期：", "- commit：",
+    ]
+
+
+def daily_prompt(db: DB, systems: Systems, system_id: str, since: str, head: str, now: datetime) -> str:
+    """給 Claude Code（無互動模式）的指令：比對最新程式與所有未解決問題，整理新功能，輸出每日更新報告。"""
     today = now.strftime("%Y-%m-%d")
     rng = f"{since}..{head}" if since and since != head else ""
     lines = [
@@ -844,48 +893,65 @@ def daily_prompt(db: DB, systems: Systems, system_id: str, since: str, head: str
         "請只讀取、不要修改任何檔案、不要執行 git pull／commit／push。完成兩件事，最後只輸出一份 Markdown 報告（不要有其他文字）：",
         "",
         "一、逐一比對下面「目前未解決的問題」，看相關程式碼與 git 紀錄（commit 訊息有 #編號 的優先），判斷是否已經解決：",
-        "- 確實在程式裡看得到修正才算「已解決」；只解決一部分的列在「部分解決」；沒解決或不確定的不要列。",
-        "- 「怎麼解」用使用者（各單位行政、照服員等）看得懂的一句話；「在哪裡」寫使用者在系統哪裡看得到（用 → 連接）。",
-        "- 「判斷依據」寫看了哪些檔案／commit（給內部參考）。",
+        *_COMPARE_RULES,
         "",
         (f"二、整理 git log {rng} 的修改：使用者看得到的新功能列在「新功能」；其他修正、調整列在「其他修改」；"
          "純重構、測試、格式調整不要列。已經列在「已解決的問題」的修改不要重複列。" if rng else
          "二、這次沒有新的 commit：「新功能」「其他修改」寫（無）。"),
         "",
         "目前未解決的問題：",
-    ]
-    if not open_issues:
-        lines.append("（沒有）")
-    for i in open_issues:
-        lines.append(f"- #{i['id']} {i['title']}：{(i.get('summary') or '')[:120]}")
-        for f in by_issue.get(i["id"], [])[:3]:
-            lines.append(f"  - 客戶原話：{(f.get('detail') or '')[:120]}")
-    lines += [
+        *_issue_lines(db, _open_by_system(db, system_id)),
         "",
         "報告格式（照這個格式，標題和欄位名稱不要改；某段沒有內容就寫（無））：",
         "",
-        fixreport.DAILY_HEADER,
-        f"- 系統：{system_id}",
-        f"- 日期：{today}",
-        f"- commit 範圍：{rng or '無更新'}",
-        f"- 檢查版本：{head}",
-        "",
-        "## 已解決的問題",
-        "### #編號 問題標題",
-        "- 怎麼解：", "- 在哪裡：", "- 判斷依據：", "- commit：",
-        "",
-        "## 部分解決的問題",
-        "### #編號 問題標題",
-        "- 說明：（已經改善的部分）", "- 判斷依據：（還缺什麼）",
-        "",
-        "## 新功能",
-        "### 1. 功能名稱",
-        "- 說明：", "- 在哪裡：", "- commit：",
-        "",
-        "## 其他修改",
-        "### 1. 修改名稱",
-        "- 說明：", "- 在哪裡：", "- commit：",
+        *_daily_format(system_id, today, rng or "無更新", head),
     ]
+    return "\n".join(lines)
+
+
+def team_prompt(db: DB, systems: Systems, system_ids: list[str], now: datetime) -> str:
+    """後台下載給協作夥伴的檔案：全部（或某系統）未解決的問題＋給 Claude 的比對指示。
+    夥伴在自己的系統資料夾把檔案交給 Claude，Claude 產生「# 每日更新報告」，再上傳到後台。"""
+    today = now.strftime("%Y-%m-%d")
+    lines = [
+        "# 福氣工程師 David：未解決問題比對",
+        f"- 產生時間：{now.strftime('%Y-%m-%d %H:%M')}",
+        "",
+        "## 給 Claude 的指示",
+        "",
+        "使用者會在某一套系統的專案資料夾裡把這份檔案交給你。請依序完成：",
+        "",
+        "1. 看 `git config --get remote.origin.url` 或資料夾名稱，對照下面每個系統的「程式庫」，確認你手上有哪個系統的程式。"
+        "只處理你手上有程式的系統，其他系統整段略過。",
+        "2. 執行 `git pull` 取得 Bitbucket 上的最新版。之後只讀取：不要修改檔案、不要 commit／push。",
+        "3. 逐一比對該系統「目前未解決的問題」，看相關程式碼與 git 紀錄（commit 訊息有 #編號 的優先），判斷是否已經解決：",
+        *["   " + x for x in _COMPARE_RULES],
+        "4. 整理「上次比對的版本」之後（git log 上次版本..HEAD；沒有上次版本或找不到該 commit，就看最近 14 天）的修改："
+        "使用者看得到的新功能列在「新功能」，其他修正列在「其他修改」，純重構、測試、格式調整不要列；"
+        "已經列在「已解決的問題」的修改不要重複列。新功能也要寫修改人、修改日期。",
+        f"5. 每個處理的系統輸出一份報告，格式見下方（標題、欄位名稱不要改；某段沒有內容就寫（無））。"
+        f"「檢查版本」填 `git rev-parse --short HEAD`。把報告存成 `david-report-{{系統代號}}-{today}.md`，"
+        "告訴使用者把這個檔案上傳到 David 後台「每日更新」→「上傳比對結果」。",
+        "",
+    ]
+    for sid in system_ids:
+        d = systems.get(sid)
+        since = db.get_kv(f"last_update_commit:{sid}") or ""
+        lines += [
+            f"## 系統：{systems.name(sid)}（代號 {sid}）",
+            f"- 程式庫：{(d.repo if d and d.repo else '（未設定）')}",
+            f"- 上次比對的版本：{since or '（還沒有）'}",
+            "",
+            "### 目前未解決的問題",
+            *_issue_lines(db, _open_by_system(db, sid)),
+            "",
+            "### 報告格式",
+            "",
+            "```markdown",
+            *_daily_format(sid, today, f"{since or '（最近 14 天的第一個 commit）'}..（HEAD）", "（HEAD）"),
+            "```",
+            "",
+        ]
     return "\n".join(lines)
 
 
@@ -909,6 +975,17 @@ class DailyResult:
         return (f"{self.date} {head}：解決 {len(self.resolved)} 題"
                 + (f"（{'、'.join(f'#{i}' for i in self.resolved)}）" if self.resolved else "")
                 + f"、部分解決 {len(self.partial)} 題、新功能 {self.features} 項、其他修改 {self.others} 項")
+
+
+def _who_when(it: dict) -> str:
+    """「（王小明，2026-12-05）」；欄位空白或寫不確定就省略。"""
+    parts = [x for x in (it.get("by", ""), it.get("fixed_at", "")) if x and "不確定" not in x]
+    return f"（{'，'.join(parts)}）" if parts else ""
+
+
+def apply_daily_reports(db: DB, systems: Systems, text: str, now: datetime, author: str = "") -> list[DailyResult]:
+    """一個檔案可以有好幾個系統的報告，逐一套用。"""
+    return [apply_daily_report(db, systems, md, now, author) for md in fixreport.split_daily(text)]
 
 
 def apply_daily_report(db: DB, systems: Systems, md: str, now: datetime, author: str = "") -> DailyResult:
@@ -938,11 +1015,13 @@ def apply_daily_report(db: DB, systems: Systems, md: str, now: datetime, author:
             partial_rows.append(dict(it, id=i["id"], title=i["title"]))
             continue
         info = {"result": "resolved", "basis": it["basis"], "version": version, "at": now.isoformat(),
-                "how": it["how"], "where": it["where"]}
+                "how": it["how"], "where": it["where"], "by": it.get("by", ""), "fixed_at": it.get("fixed_at", "")}
         db.update_issue(i["id"], now, code_check=json.dumps(info, ensure_ascii=False))
         if i["status"] not in ("resolved", "wontfix"):
             resolve_issue(db, i["id"], it["how"], it["where"], now, commits=it["commits"])
-            db.add_issue_note(i["id"], author or "每日更新", f"{label}：已解決。{it['basis']}".strip(), now)
+            db.update_issue(i["id"], now, fixed_by=it.get("by", ""), fixed_on=it.get("fixed_at", ""))
+            db.add_issue_note(i["id"], author or "每日更新",
+                              f"{label}：已解決{_who_when(it)}。{it['basis']}".strip(), now)
         resolved_rows.append(dict(it, id=i["id"], title=i["title"]))
         res.resolved.append(i["id"])
     for it in rep.partial:
@@ -954,7 +1033,7 @@ def apply_daily_report(db: DB, systems: Systems, md: str, now: datetime, author:
         info = {"result": "partial", "basis": "；".join(x for x in (it["how"], it["basis"]) if x), "version": version,
                 "at": now.isoformat()}
         db.update_issue(it["id"], now, code_check=json.dumps(info, ensure_ascii=False))
-        db.add_issue_note(it["id"], author or "每日更新", f"{label}：部分解決。{info['basis']}".strip(), now)
+        db.add_issue_note(it["id"], author or "每日更新", f"{label}：部分解決{_who_when(it)}。{info['basis']}".strip(), now)
         res.partial.append(it["id"])
     # 其他未解決的問題：記下已用這個版本比對過（不加備註，避免每天洗版）
     if version and rep.checked:
@@ -1048,7 +1127,8 @@ def reopen_issue(db: DB, issue_id: int, now: datetime) -> bool:
     if not i:
         return False
     db.update_issue(issue_id, now, status="analyzed" if i["analysis"] else "open", resolution_note=None,
-                    resolution_location=None, resolved_at=None, fix_commits=None, auto_resolved=0)
+                    resolution_location=None, resolved_at=None, fix_commits=None, auto_resolved=0,
+                    fixed_by=None, fixed_on=None)
     return True
 
 

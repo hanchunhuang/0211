@@ -1,26 +1,37 @@
 {% extends "base.html" %}
 {% block title %}上傳修改回報／系統更新報告｜回饋後台{% endblock %}
 {% block body %}
-<h1>上傳修改回報／系統更新報告</h1>
+<h1>上傳報告</h1>
 <p class="sub">把 Markdown 貼在下面（或選擇 .md 檔），David 會自動判斷是哪一種：</p>
 <ul class="sub" style="margin-top:-6px">
+  <li><strong># 每日更新報告</strong>：用最新程式比對未解決問題的結果（每日更新工具產生，或協作夥伴用「每日更新」頁下載的檔案請 Claude 產生；一個檔案可以有好幾個系統）。</li>
   <li><strong># 修改回報</strong>：你處理完某幾個問題後的回報（問題頁的「問題說明」附有範本）。</li>
   <li><strong># 問題檢查報告</strong>：用最新版程式逐一比對所有未完成的問題（在「問題」頁上方複製「用最新程式比對問題」的指令）。</li>
   <li><strong># 系統更新報告</strong>：開發團隊改了程式後，由 Claude Code 依 git 紀錄整理的報告（到「系統紀錄」頁複製給 Claude Code 的指令）。</li>
 </ul>
 
-{% if daily %}
+{% if dailies %}
 <div class="card" style="margin-bottom:16px">
-  {% if not daily.errors and daily_sid %}
-    <strong>✅ 每日更新報告：{{ sysname(daily_sid) }}（{{ daily.date or '今天' }}）</strong>
-    <p class="sub">解決 {{ daily.resolved | length }} 題、部分解決 {{ daily.partial | length }} 題、新功能 {{ daily.features | length }} 項、其他修改 {{ daily.others | length }} 項。已解決的問題會直接標記完成。</p>
-    <ul>{% for r in daily.resolved %}<li>✅ #{{ r.id }} {{ r.title }}：{{ r.how }}{% if r.where %}（📍 {{ r.where }}）{% endif %}</li>{% endfor %}
-      {% for f in daily.features %}<li>✨ {{ f.title }}</li>{% endfor %}</ul>
-    <form method="post" action="/admin/daily/apply"><input type="hidden" name="md" value="{{ md }}"><button class="primary">確認套用</button></form>
+  {% if daily_ok %}
+    <strong>✅ 每日更新報告：{{ dailies | length }} 個系統</strong>
+    <p class="sub">已解決的問題會直接標記完成（進入「待公告」），並記下修改人與修改日期；新功能、其他修改依日期記在「每日更新」。</p>
   {% else %}
     <strong style="color:var(--bad)">⚠️ 還不能套用，請修正：</strong>
-    <ul>{% for e in daily.errors %}<li>{{ e }}</li>{% endfor %}{% if not daily_sid %}<li>看不懂系統「{{ daily.system }}」</li>{% endif %}</ul>
   {% endif %}
+  {% for d in dailies %}{% set rep = d.rep %}
+  <div style="margin-top:10px">
+    {% if rep.errors or not d.sid %}
+      <b>{{ rep.system or '（沒寫系統）' }}</b>
+      <ul>{% for e in rep.errors %}<li>{{ e }}</li>{% endfor %}{% if rep.system and not d.sid %}<li>看不懂系統「{{ rep.system }}」</li>{% endif %}</ul>
+    {% else %}
+      <b>{{ sysname(d.sid) }}</b> <span class="sub">（{{ rep.date or '今天' }}）解決 {{ rep.resolved | length }} 題、部分解決 {{ rep.partial | length }} 題、新功能 {{ rep.features | length }} 項、其他修改 {{ rep.others | length }} 項</span>
+      <ul>{% for r in rep.resolved %}<li>✅ #{{ r.id }} {{ r.title }}：{{ r.how }}{% if r.where %}（📍 {{ r.where }}）{% endif %}{% if r.by or r.fixed_at %}<span class="sub"> 👤 {{ r.by }} {{ r.fixed_at }}</span>{% endif %}</li>{% endfor %}
+        {% for r in rep.partial %}<li>🟡 #{{ r.id }} {{ r.title }}</li>{% endfor %}
+        {% for f in rep.features %}<li>✨ {{ f.title }}{% if f.by or f.fixed_at %}<span class="sub"> 👤 {{ f.by }} {{ f.fixed_at }}</span>{% endif %}</li>{% endfor %}</ul>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% if daily_ok %}<form method="post" action="/admin/daily/apply"><input type="hidden" name="md" value="{{ md }}"><button class="primary">確認套用</button></form>{% endif %}
 </div>
 {% endif %}
 
