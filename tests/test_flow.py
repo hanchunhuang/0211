@@ -843,13 +843,14 @@ def test_message_tabs_by_center_and_nav_order(env):
     assert "A群組的訊息" in yz and "C群組的訊息" in yz and "B群組的訊息" not in yz and "2 個 LINE 群組" in yz
     assert "B群組的訊息" in client.get(f"/admin/messages?group={GB}").text   # 舊連結仍可用
     nav = page.split("<nav>")[1].split("</nav>")[0]
-    order = sorted((nav.index(x), x) for x in (">每日更新<", ">問題<", ">原始訊息<", ">公告<", ">單位<", ">統計報表<"))
-    assert [x for _, x in order] == [">每日更新<", ">問題<", ">原始訊息<", ">公告<", ">單位<", ">統計報表<"]
-    assert ">總覽<" not in nav and ">單位報表<" not in nav and ">系統紀錄<" not in nav   # 整合成「統計報表」（頁內分頁）
-    for url in ("/admin", "/admin/unit-report", "/admin/systems"):
+    names = (">每日更新<", ">問題<", ">原始訊息<", ">公告<", ">單位報表<", ">單位<", ">統計報表<")
+    order = sorted((nav.index(x), x) for x in names)
+    assert [x for _, x in order] == list(names)
+    assert ">總覽<" not in nav and ">系統紀錄<" not in nav               # 總覽、系統紀錄整合成「統計報表」（頁內分頁）
+    for url in ("/admin", "/admin/systems"):
         page = client.get(url).text
         tabs = page.split('class="stabs"')[1].split("</div>")[0]
-        assert ">總覽</a>" in tabs and ">單位報表</a>" in tabs and ">系統紀錄</a>" in tabs
+        assert ">總覽</a>" in tabs and ">系統紀錄</a>" in tabs and "單位報表" not in tabs
         assert 'class="on">統計報表</a>' in page.split("<nav>")[1].split("</nav>")[0]
 
 
@@ -1336,6 +1337,17 @@ def test_manual_issue_and_batch_announcement(env, tmp_path):
     client.post("/admin/issues/new", data={"title": "請假單沒有通知", "systems": ["daycare"], "group": GA}, headers=origin)
     leave = issue_by_title(bot, "請假單沒有通知")
     assert bot.db.issue_groups(leave["id"]) == [GA]
+    # 單位報表：手動新增的問題也列入（沒指定單位的另列「手動新增」；有指定單位的列在該單位、標示手動新增）
+    rep = client.get("/admin/unit-report?period=month&date=2026-12").text
+    assert "手動新增（未指定單位）" in rep and "登入頁太慢" in rep and "請假單沒有通知" in rep and "➕ 手動新增" in rep
+    # 不收集的群組：列在最後、標記不統計，不算進總數
+    bot.db.set_group_mode(GB, "off")
+    from feedbackbot.admin import build_unit_report
+    r1 = build_unit_report(bot.db, bot.systems, bot.now(), "month", "2026-11")
+    assert r1["units"][-1]["id"] == GB and r1["units"][-1]["excluded"]
+    assert r1["total_asked"] == sum(len(u["asked"]) for u in r1["units"] if u["id"] != GB)
+    assert "不收集・不統計" in client.get("/admin/unit-report?period=month&date=2026-11").text
+    bot.db.set_group_mode(GB, "full")
     # 都處理完
     for i in manual + [export, stock, leave]:
         pipeline.resolve_issue(bot.db, i["id"], f"修好了 {i['title']}", "首頁", bot.now())

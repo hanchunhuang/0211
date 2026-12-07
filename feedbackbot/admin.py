@@ -555,11 +555,12 @@ def build_router(get_bot: Callable) -> APIRouter:
         w = csv.writer(buf)
         w.writerow(["區塊", "單位", "日期", "問題編號", "系統", "類型", "標題", "內容／怎麼改", "提出者／位置", "目前狀態"])
         for u in rep["units"]:
+            lab = u["label"] + ("（不收集，不統計）" if u.get("excluded") else "")
             for x in u["asked"]:
-                w.writerow(["詢問", u["label"], x["date"], x["issue_id"] or "", x["system"], x["kind"], x["title"],
+                w.writerow(["詢問", lab, x["date"], x["issue_id"] or "", x["system"], x["kind"], x["title"],
                             x["detail"], x["reporter"], x["status"]])
             for x in u["solved"]:
-                w.writerow(["已解決", u["label"], x["date"], x["id"], x["system"], x["kind"], x["title"],
+                w.writerow(["已解決", lab, x["date"], x["id"], x["system"], x["kind"], x["title"],
                             x["note"], x["where"], "已完成"])
         name = f"unit-report-{rep['key']}.csv"
         return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
@@ -969,6 +970,9 @@ def _period(now: datetime, period: str, date: str) -> tuple[str, str, str, str]:
     return "month", f"{y:04d}-{m:02d}", f"{y:04d}-{m:02d}-01", f"{ny:04d}-{nm:02d}-01"
 
 
+MANUAL_UNIT = "_manual"
+
+
 def build_unit_report(db, systems, now: datetime, period: str, date: str, group: str = "") -> dict:
     """各單位在某一天／某個月：詢問了哪些問題、解決了哪些問題。"""
     period, key, start, end = _period(now, period, date)
@@ -997,6 +1001,7 @@ def build_unit_report(db, systems, now: datetime, period: str, date: str, group:
                     "kind": KIND_ZH.get(f["kind"], f["kind"]), "title": f["title"], "detail": f["detail"],
                     "reporter": f.get("reporter") or "", "status": STATUS_ZH.get(iss["status"], "") if iss else "",
                     "assignee": (iss or {}).get("assignee") or "",
+                    "manual": not json.loads(f.get("message_ids") or "[]") and bool((iss or {}).get("manual")),
                 })
         my_issue_ids = {final(f["issue_id"])["id"] for f in mine if f.get("issue_id") and final(f["issue_id"])}
         solved = []
@@ -1009,12 +1014,38 @@ def build_unit_report(db, systems, now: datetime, period: str, date: str, group:
                                "note": i.get("resolution_note") or "", "where": i.get("resolution_location") or "",
                                "assignee": i.get("assignee") or ""})
         still_open = sum(1 for iid in my_issue_ids if issues[iid]["status"] not in CLOSED)
-        if asked or solved or group:
+        excluded = bool(g.get("excluded"))
+        if asked or solved or group or excluded:       # 不收集的群組也列（放最後、標記不統計）
             units.append({"id": g["id"], "label": db.group_label(g["id"]), "asked": sorted(asked, key=lambda x: x["date"]),
-                          "solved": solved, "open": still_open})
-    units.sort(key=lambda u: (-len(u["asked"]), u["label"]))
+                          "solved": solved, "open": still_open, "excluded": excluded})
+    # 問題頁「➕ 新增問題」沒有指定單位的：另列一個「手動新增」
+    if not group or group == MANUAL_UNIT:
+        asked, solved = [], []
+        for i in issues.values():
+            if not i.get("manual") or i["status"] == "merged" or db.issue_groups(i["id"]):
+                continue
+            d = (i.get("created_at") or "")[:10]
+            if start <= d < end:
+                asked.append({"date": d, "issue_id": i["id"], "system": systems.name(i.get("system_id")),
+                              "kind": KIND_ZH.get(i["kind"], i["kind"]), "title": i["title"], "detail": i.get("summary") or "",
+                              "reporter": i.get("created_by") or "", "status": STATUS_ZH.get(i["status"], ""),
+                              "assignee": i.get("assignee") or "", "manual": True})
+            rd = (i.get("resolved_at") or "")[:10]
+            if i["status"] == "resolved" and start <= rd < end:
+                solved.append({"id": i["id"], "date": rd, "system": systems.name(i.get("system_id")),
+                               "kind": KIND_ZH.get(i["kind"], i["kind"]), "title": i["title"],
+                               "note": i.get("resolution_note") or "", "where": i.get("resolution_location") or "",
+                               "assignee": i.get("assignee") or ""})
+        still_open = sum(1 for i in issues.values() if i.get("manual") and i["status"] not in CLOSED
+                         and not db.issue_groups(i["id"]))
+        if asked or solved or group:
+            units.append({"id": MANUAL_UNIT, "label": "手動新增（未指定單位）", "asked": sorted(asked, key=lambda x: x["date"]),
+                          "solved": solved, "open": still_open, "excluded": False})
+    units.sort(key=lambda u: (u["excluded"], -len(u["asked"]), u["label"]))
+    counted = [u for u in units if not u["excluded"]]
     return {"period": period, "key": key, "start": start, "end": end, "units": units,
-            "total_asked": sum(len(u["asked"]) for u in units), "total_solved": sum(len(u["solved"]) for u in units)}
+            "n_units": sum(1 for u in counted if u["asked"] or u["solved"]),
+            "total_asked": sum(len(u["asked"]) for u in counted), "total_solved": sum(len(u["solved"]) for u in counted)}
 
 
 # ====================================================================== 問題看板（以日期為主）
