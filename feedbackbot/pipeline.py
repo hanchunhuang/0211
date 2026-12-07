@@ -1382,29 +1382,58 @@ def _feature_keys(keys: list[str]) -> list[tuple[str, str, str]]:
     return out
 
 
-def compose_announcement(db: DB, systems: Systems, issue_ids: list[int], feature_keys: list[str]) -> str:
-    """把勾選的已修正問題與新功能整理成一則公告（照範本組字，不用 AI）。"""
+def issue_product(db: DB, systems: Systems, i: dict) -> str:
+    """問題屬於哪個子系統：管理者選過的優先，否則依關鍵字猜。"""
+    if i.get("product") and i["product"] in systems.products(i.get("system_id")):
+        return i["product"]
+    text = " ".join(str(i.get(k) or "") for k in ("title", "summary", "resolution_note", "resolution_location", "module"))
+    groups = " ".join(db.group_label(g) for g in db.issue_groups(i["id"]))
+    return systems.guess_product(i.get("system_id"), text, groups)
+
+
+def feature_product(systems: Systems, f: dict) -> str:
+    return systems.guess_product(f.get("system_id"), " ".join(str(f.get(k) or "") for k in ("title", "how", "where")))
+
+
+def compose_announcement(db: DB, systems: Systems, issue_ids: list[int], feature_keys: list[str],
+                         products: dict[str, str] | None = None) -> str:
+    """把勾選的已修正問題與新功能整理成一則公告（照範本組字，不用 AI），依系統／子系統分段，
+    每項寫出問題與怎麼解決。products：{"i:編號" 或 "f:新功能key": 子系統}，管理者在頁面上選的。"""
+    products = products or {}
     issues = [i for i in (db.issue(x) for x in issue_ids) if i]
     feats = pending_features_by_key(db, feature_keys)
-    sids = []
-    for x in [i.get("system_id") or UNKNOWN for i in issues] + [f["system_id"] for f in feats]:
-        if x not in sids:
-            sids.append(x)
+    sections: dict[tuple[str, str], dict] = {}
+    for i in issues:
+        sid = i.get("system_id") or UNKNOWN
+        prod = products.get(f"i:{i['id']}", issue_product(db, systems, i))
+        sections.setdefault((sid, prod), {"fixed": [], "new": []})["fixed"].append(i)
+    for f in feats:
+        prod = products.get(f"f:{f['date']}|{f['system_id']}|{f['title']}", feature_product(systems, f))
+        sections.setdefault((f["system_id"], prod), {"fixed": [], "new": []})["new"].append(f)
+
+    def order(k):
+        sid, prod = k
+        ps = systems.products(sid)
+        return (systems.ids().index(sid) if sid in systems.ids() else 99, ps.index(prod) if prod in ps else 99)
+
     lines = ["各位夥伴好，系統最近的更新如下："]
-    for sid in sids:
-        fixed = [i for i in issues if (i.get("system_id") or UNKNOWN) == sid]
-        new = [f for f in feats if f["system_id"] == sid]
-        lines += [""] + ([f"【{systems.name(sid)}】"] if len(sids) > 1 else [])
-        if fixed:
+    for (sid, prod) in sorted(sections, key=order):
+        sec = sections[(sid, prod)]
+        lines += ["", f"【{prod or re.sub(r'[（(].*$', '', systems.name(sid))}】"]
+        if sec["fixed"]:
             lines.append("✅ 已修正")
-            for n, i in enumerate(fixed, 1):
-                lines.append(f"{n}. {i.get('resolution_note') or i['title']}")
+            for n, i in enumerate(sec["fixed"], 1):
+                lines.append(f"{n}. {i['title']}")
+                if i.get("resolution_note"):
+                    lines.append(f"   → {i['resolution_note']}")
                 if i.get("resolution_location"):
                     lines.append(f"   📍 {i['resolution_location']}")
-        if new:
+        if sec["new"]:
             lines.append("✨ 新功能")
-            for n, f in enumerate(new, 1):
-                lines.append(f"{n}. {f['title']}" + (f"：{f['how']}" if f.get("how") else ""))
+            for n, f in enumerate(sec["new"], 1):
+                lines.append(f"{n}. {f['title']}")
+                if f.get("how"):
+                    lines.append(f"   → {f['how']}")
                 if f.get("where"):
                     lines.append(f"   📍 {f['where']}")
     lines += ["", "使用上有任何問題，歡迎在群組告訴我們，謝謝！"]

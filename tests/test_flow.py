@@ -1300,11 +1300,12 @@ def test_team_download_and_multi_system_upload(env, tmp_path):
 
 
 def test_manual_issue_and_batch_announcement(env, tmp_path):
-    """手動新增問題（勾選系統）；公告頁勾選多個待公告問題＋新功能 → 整理成一則公告發送，或整批標記已公告。"""
+    """手動新增問題（勾選系統）；公告頁勾選多個待公告問題＋新功能 → 依系統／子系統整理成一則公告發送，或整批標記已公告。"""
     from feedbackbot.systems import Systems
     bot, line, client = env
     (tmp_path / "systems.json").write_text(json.dumps([
-        {"id": "daycare", "name": "日照系統", "repo": "hokiya/daycare"},
+        {"id": "daycare", "name": "福氣智慧照顧系統（日照／A個管）", "repo": "hokiya/daycare",
+         "products": [{"name": "HR人事系統", "keywords": ["排班", "請假"]}, {"name": "日照系統", "keywords": ["匯出", "日照"]}]},
         {"id": "pharma", "name": "藥師雜誌", "repo": "hokiya/pharma"},
     ], ensure_ascii=False), encoding="utf-8")
     bot.s.systems_file = str(tmp_path / "systems.json")
@@ -1340,9 +1341,17 @@ def test_manual_issue_and_batch_announcement(env, tmp_path):
         assert t in page
     fkey = "2026-12-06|daycare|排班表可匯出 Excel"
     # 整理成一則公告
-    page = client.post("/admin/announcements/compose", data={"ids": [export["id"], manual[0]["id"]], "features": [fkey],
+    assert 'name="prod_' in page and '<option value="日照系統" selected>' in page      # 猜子系統，可以改選
+    page = client.post("/admin/announcements/compose", data={"ids": [export["id"], manual[0]["id"], manual[1]["id"]],
+                                                             "features": [fkey], f"prod_{manual[0]['id']}": "HR人事系統",
                                                              "action": "compose"}, headers=origin).text
     assert "已修正" in page and "新功能" in page and "排班表可匯出 Excel" in page and f'value="{GA}" checked' in page
+    body = page.split("<textarea")[1].split("</textarea>")[0]
+    hr, day, ph = body.index("【HR人事系統】"), body.index("【日照系統】"), body.index("【藥師雜誌】")
+    assert hr < day < ph                                                     # 依系統、子系統分段
+    assert body.index("登入頁太慢") > hr and body.index("排班表可匯出 Excel") > hr and day < body.index("匯出缺出貨日期") < ph
+    assert "→ 修好了 匯出缺出貨日期" in body                                   # 問題＋怎麼解決
+    assert bot.db.issue(manual[0]["id"])["product"] == "HR人事系統"              # 選過的記住
     text = "各位好：匯出已修好、新增排班匯出"
     r = client.post("/admin/announcements/send-batch", data={"text": text, "groups": [GA, GB],
                     "ids": [export["id"], manual[0]["id"]], "features": [fkey], "action": "send"},

@@ -38,6 +38,7 @@ class SystemDef:
     keywords: list[str] = field(default_factory=list)
     path: str = ""                    # 選填：本機已 clone 好的路徑
     public: bool = False              # 公開 repo（不需要權杖）
+    products: list[dict] = field(default_factory=list)   # 選填：子系統 [{"name": "HR人事系統", "keywords": [...]}]（公告依子系統分段）
 
 
 def _env_key(system_id: str) -> str:
@@ -74,6 +75,21 @@ class Systems:
 
     def get(self, system_id: str | None) -> SystemDef | None:
         return self.defs.get(system_id or "")
+
+    def products(self, system_id: str | None) -> list[str]:
+        d = self.get(system_id)
+        return [p["name"] for p in (d.products if d else []) if p.get("name")]
+
+    def guess_product(self, system_id: str | None, text: str, group_text: str = "") -> str:
+        """依關鍵字猜是哪個子系統（群組名稱命中加倍）；猜不到回傳空字串。"""
+        d = self.get(system_id)
+        best, score = "", 0
+        for p in (d.products if d else []):
+            kws = [k for k in p.get("keywords", []) + [p.get("name", "")] if k]
+            n = sum(text.count(k) for k in kws) + 2 * sum(group_text.count(k) for k in kws)
+            if n > score:
+                best, score = p["name"], n
+        return best
 
     def name(self, system_id: str | None) -> str:
         d = self.get(system_id)

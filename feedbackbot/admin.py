@@ -667,20 +667,45 @@ def build_router(get_bot: Callable) -> APIRouter:
         pipeline.dedupe_drafts(db, bot.now())
         board = issue_board(db, bot.systems, bot.now(), "fixed", "", "", "", "all")
         pending = [x for d in board["day_list"] for x in d["items"]]
+        for x in pending:
+            x["product"] = pipeline.issue_product(db, bot.systems, x)
+        feats = pipeline.pending_features(db, bot.now())
+        for f in feats:
+            f["product"] = pipeline.feature_product(bot.systems, f)
+        # 依系統／子系統排在一起，方便核對
+        def order(x):
+            ps = bot.systems.products(x.get("system_id"))
+            return (bot.systems.name(x.get("system_id")), ps.index(x["product"]) if x["product"] in ps else 99)
+        pending.sort(key=order)
         return render(request, "announcements.html", rows=db.announcements()[:200], label=db.group_label,
-                      pending=pending, features=pipeline.pending_features(db, bot.now()))
+                      pending=pending, features=feats, products=bot.systems.products)
 
     @r.post("/announcements/compose", response_class=HTMLResponse)
-    def announcements_compose(request: Request, ids: list[int] = Form([]), features: list[str] = Form([]),
-                              action: str = Form("compose")):
-        """公告頁勾選多個待公告問題／新功能：整理成一則公告，或直接整批標記已公告。"""
+    async def announcements_compose(request: Request):
+        """公告頁勾選多個待公告問題／新功能：依系統／子系統整理成一則公告，或直接整批標記已公告。"""
         bot = get_bot()
+        form = await request.form()
+        ids = [int(x) for x in form.getlist("ids") if str(x).isdigit()]
+        features = [str(x) for x in form.getlist("features")]
+        action = str(form.get("action") or "compose")
+        products: dict[str, str] = {}
+        for iid in ids:                 # 頁面上選的子系統：記到問題上，下次不用再選
+            i = bot.db.issue(iid)
+            p = str(form.get(f"prod_{iid}") or "")
+            if i and p in bot.systems.products(i.get("system_id")):
+                products[f"i:{iid}"] = p
+                if i.get("product") != p:
+                    bot.db.update_issue(iid, bot.now(), product=p)
+        for k in features:
+            p = str(form.get(f"fprod:{k}") or "")
+            if p:
+                products[f"f:{k}"] = p
         if not ids and not features:
             return back("/admin/announcements")
         if action == "mark":
             pipeline.mark_announced(bot.db, ids, features, bot.now())
             return back("/admin/announcements")
-        text = pipeline.compose_announcement(bot.db, bot.systems, ids, features)
+        text = pipeline.compose_announcement(bot.db, bot.systems, ids, features, products)
         picked = set(pipeline.default_announce_groups(bot.db, ids, features))
         groups = [g for g in bot.db.groups(active_only=True) if not g.get("excluded") and not g.get("summary_only")]
         groups.sort(key=lambda g: (g["id"] not in picked, bot.db.group_label(g["id"])))
