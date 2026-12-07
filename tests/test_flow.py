@@ -1370,12 +1370,23 @@ def test_manual_issue_and_batch_announcement(env, tmp_path):
     assert f"#{export['id']} 匯出缺出貨日期" not in page.split("公告草稿與紀錄")[0]
     # 每日更新再跑一次也不會把已公告的新功能找回來
     assert "排班表可匯出 Excel" in client.get("/admin/daily?month=2026-12").text
-    # 整批標記已公告（不發送）
+    # 整理頁「不發送，只標記已公告」→ 留紀錄（文字、問題、勾選的群組、誰標記）
     n = len(line.pushes)
-    client.post("/admin/announcements/compose", data={"ids": [stock["id"], manual[1]["id"], leave["id"]], "action": "mark"},
+    client.cookies.set("fbot_author", "Eva")
+    client.post("/admin/announcements/send-batch", data={"text": "已在電話中告知", "groups": [GB], "ids": [stock["id"]],
+                                                         "action": "mark"}, headers=origin)
+    rec = [a for a in bot.db.announcements() if a["status"] == "marked"]
+    assert len(rec) == 1 and rec[0]["group_id"] == GB and rec[0]["text"] == "已在電話中告知" and rec[0]["author"] == "Eva"
+    assert json.loads(rec[0]["issue_ids"]) == [stock["id"]] and bot.db.issue(stock["id"])["announced_at"]
+    # 公告頁直接「標記已公告」也留紀錄（附整理好的文字、不指定群組）
+    client.post("/admin/announcements/compose", data={"ids": [manual[1]["id"], leave["id"]], "action": "mark"},
                 headers=origin)
     assert len(line.pushes) == n
-    assert "沒有待公告的問題" in client.get("/admin/announcements").text
+    rec = [a for a in bot.db.announcements() if a["status"] == "marked"]
+    assert len(rec) == 2 and any(a["group_id"] == "" and "請假單沒有通知" in a["text"] for a in rec)
+    page = client.get("/admin/announcements").text
+    assert "沒有待公告的問題" in page and "只標記已公告（未由 David 發送）" in page and "（未指定群組）" in page
+    assert "已在電話中告知" in page
     assert "產生群組公告" not in client.get("/admin/issues?stage=fixed&days=all").text
     # 已公告的不會再由每天早上的流程產生草稿
     pipeline.prepare_announcements(bot.db, bot.llm, bot.s, bot.now(), systems=bot.systems)

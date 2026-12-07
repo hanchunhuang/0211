@@ -308,7 +308,7 @@ class DB:
         ids: set[int] = set()
         for a in self.s.find("announcements", [("group_id", "==", group_id)]):
             # 已發送、或管理者按了「略過」（skipped：舊版的略過也算）→ 這些問題不再為這個群組產生草稿
-            if a["status"] in ("sent", "skipped"):
+            if a["status"] in ("sent", "skipped", "marked"):
                 ids.update(json.loads(a["issue_ids"]))
         return ids
 

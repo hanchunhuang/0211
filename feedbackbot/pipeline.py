@@ -1344,7 +1344,7 @@ def dedupe_drafts(db: DB, now: datetime) -> list[int]:
     announced = {i["id"] for i in db.all_issues() if i.get("announced_at")}   # 已整批標記「已公告」
     voided = []
     for anns in by_group.values():
-        covered = {i for a in anns if a["status"] in ("sent", "skipped") for i in json.loads(a["issue_ids"])} | announced
+        covered = {i for a in anns if a["status"] in ("sent", "skipped", "marked") for i in json.loads(a["issue_ids"])} | announced
         pending = [a for a in anns if a["status"] in ("draft", "failed")]
         # 保留涵蓋最多問題的草稿；一樣多時保留最新的
         for a in sorted(pending, key=lambda a: (len(json.loads(a["issue_ids"])), a["id"]), reverse=True):
@@ -1487,10 +1487,27 @@ def mark_announced(db: DB, issue_ids: list[int], feature_keys: list[str], now: d
     dedupe_drafts(db, now)
 
 
+def record_marked(db: DB, now: datetime, text: str, issue_ids: list[int], feature_keys: list[str],
+                  group_ids: list[str], author: str = "") -> list[int]:
+    """「不發送，只標記已公告」也留紀錄（status=marked）：公告文字、問題、新功能、勾選的群組、誰標記的。
+    勾了群組就每個群組一筆（表示已用其他方式公告到該群組）；沒勾就一筆不指定群組。"""
+    out = []
+    for gid in (group_ids or [""]):
+        aid = db.add_announcement(gid, now.strftime("%Y-%m-%d"), text, issue_ids, now)
+        db.s.update("announcements", aid, {"status": "marked", "sent_at": now.isoformat(), "author": author,
+                                           "features": json.dumps([k.split("|", 2)[-1] for k in feature_keys],
+                                                                  ensure_ascii=False)})
+        out.append(aid)
+    return out
+
+
 def send_combined(db: DB, line, now: datetime, group_ids: list[str], text: str, issue_ids: list[int],
-                  feature_keys: list[str]) -> list[tuple[int, str]]:
+                  feature_keys: list[str], author: str = "") -> list[tuple[int, str]]:
     """把整理好的公告發送到勾選的群組，接著把這些問題與新功能標記為已公告。"""
     ids = [db.add_announcement(gid, now.strftime("%Y-%m-%d"), text, issue_ids, now) for gid in group_ids]
+    for aid in ids:
+        db.s.update("announcements", aid, {"author": author, "features": json.dumps(
+            [k.split("|", 2)[-1] for k in feature_keys], ensure_ascii=False)})
     results = []
     for aid in ids:
         a = db.announcement(aid)

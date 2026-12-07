@@ -48,12 +48,12 @@
 </div>
 </form>
 <h2 style="font-size:17px;margin:8px 0 8px">公告草稿與紀錄</h2>
-{% set zh = {'draft': '草稿', 'sent': '已發送', 'skipped': '已略過（不再提醒）', 'replaced': '已被新草稿取代', 'failed': '發送失敗'} %}
+{% set zh = {'draft': '草稿', 'sent': '已發送', 'skipped': '已略過（不再提醒）', 'replaced': '已被新草稿取代', 'failed': '發送失敗', 'marked': '只標記已公告（未由 David 發送）'} %}
 {% for a in rows %}
 <div class="card" style="margin-bottom:12px">
   <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
-    <div><strong>{{ label(a.group_id) }}</strong> <span class="pill {{ a.status }}">{{ zh.get(a.status, a.status) }}</span>
-      <span class="sub">草稿 #{{ a.id }}｜{{ a.for_date }}｜問題 {% for x in a.issue_ids | fromjson %}<a href="/admin/issues/{{ x }}">#{{ x }}</a> {% endfor %}{% if a.sent_at %}｜發送 {{ a.sent_at | t }}{% endif %}</span></div>
+    <div><strong>{{ label(a.group_id) if a.group_id else '（未指定群組）' }}</strong> <span class="pill {{ a.status }}">{{ zh.get(a.status, a.status) }}</span>
+      <span class="sub">#{{ a.id }}｜{{ a.for_date }}{% if a.issue_ids | fromjson %}｜問題 {% for x in a.issue_ids | fromjson %}<a href="/admin/issues/{{ x }}">#{{ x }}</a> {% endfor %}{% endif %}{% if a.features %}｜新功能 {{ (a.features | fromjson) | join('、') }}{% endif %}{% if a.sent_at %}｜{{ '標記' if a.status == 'marked' else '發送' }} {{ a.sent_at | t }}{% endif %}{% if a.author %}｜{{ a.author }}{% endif %}</span></div>
     {% if a.status in ('draft', 'failed') %}
     <div style="display:flex;gap:6px">
       <form method="post" action="/admin/announcements/{{ a.id }}/approve" onsubmit="return confirm('確定推播到「{{ label(a.group_id) }}」群組？')"><button class="primary">發送到群組</button></form>

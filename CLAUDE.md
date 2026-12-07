@@ -64,7 +64,8 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 | `messages` | 流水號 id；`group_id`、`display_name`、`kind`（text／image／file）、`text`、`image_ref`、`created_at`、`processed` |
 | `feedback` | 從訊息萃取的回饋；`group_id`、`issue_id`、`system_id`、`kind`、`title`、`detail`、`reporter`、`asked_at`（實際提問時間，報表用）、`digest_date` |
 | `issues` | 問題；`manual`（手動新增）、`product`（子系統）、`announced_at`（整批標記已公告）、`fixed_by`／`fixed_on`、`system_id`、`status`（open 待處理／collected 已歸納／analyzed／in_progress 處理中／resolved／wontfix／merged）、`status_changed_at`、`resolution_note`（怎麼改的）、`resolution_location`（在哪裡）、`resolved_at`、`notes`（協作備註 JSON）、`code_check`（最新程式檢查結果 JSON）、`merged_into` |
-| `announcements` | 公告草稿；`status`：draft／sent／skipped（管理者略過＝不再提醒）／replaced（重複草稿自動作廢）／failed。已有待發草稿的問題不會再產生新草稿（`pending_issue_ids`）；`pipeline.dedupe_drafts` 每個群組只留涵蓋最多問題的草稿（開問題頁、公告頁、略過、發送前都會執行） |
+| `announcements` | 公告草稿；`status`：draft／sent／skipped（管理者略過＝不再提醒）／replaced（重複草稿自動作廢）／failed／
+marked（公告頁「只標記已公告」的紀錄：`pipeline.record_marked`，勾了群組就每群組一筆，沒勾 `group_id` 空白；附 `features`、`author`；和 sent 一樣算該群組已公告）。已有待發草稿的問題不會再產生新草稿（`pending_issue_ids`）；`pipeline.dedupe_drafts` 每個群組只留涵蓋最多問題的草稿（開問題頁、公告頁、略過、發送前都會執行） |
 | `changes` | 系統修改紀錄（修改回報、更新報告、手動完成、每日更新 `kind: daily`） |
 | `daily_updates` | 每日更新：id＝`{日期}_{系統}`；`range`（commit 範圍）、`version`、`resolved`／`partial`／`features`／`others`（清單）、`no_update`、`runs`。同一天跑多次會合併 |
 | `kv` | 雜項：`last_update_commit:{系統}`、`system_summary:{系統}` 等 |

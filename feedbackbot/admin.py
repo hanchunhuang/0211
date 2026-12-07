@@ -718,7 +718,10 @@ def build_router(get_bot: Callable) -> APIRouter:
                 products[f"f:{k}"] = v
         if not ids and not features:
             return back("/admin/announcements")
-        if action == "mark":
+        if action == "mark":           # 公告頁直接標記：也留紀錄（附上當時整理出的公告文字）
+            text = pipeline.compose_announcement(bot.db, bot.systems, ids, features, products)
+            pipeline.record_marked(bot.db, bot.now(), text, ids, features, [],
+                                   unquote(request.cookies.get("fbot_author", "")))
             pipeline.mark_announced(bot.db, ids, features, bot.now())
             return back("/admin/announcements")
         text = pipeline.compose_announcement(bot.db, bot.systems, ids, features, products)
@@ -731,16 +734,20 @@ def build_router(get_bot: Callable) -> APIRouter:
                       feats=pipeline.pending_features_by_key(bot.db, features))
 
     @r.post("/announcements/send-batch")
-    def announcements_send_batch(text: str = Form(""), groups: list[str] = Form([]), ids: list[int] = Form([]),
-                                 features: list[str] = Form([]), action: str = Form("send")):
+    def announcements_send_batch(request: Request, text: str = Form(""), groups: list[str] = Form([]),
+                                 ids: list[int] = Form([]), features: list[str] = Form([]), action: str = Form("send")):
         bot = get_bot()
+        author = unquote(request.cookies.get("fbot_author", ""))
+        valid = {g["id"] for g in bot.db.groups(active_only=True)}
+        picked = [g for g in groups if g in valid]
         if action == "mark":
-            pipeline.mark_announced(bot.db, ids, features, bot.now())
+            if ids or features:
+                pipeline.record_marked(bot.db, bot.now(), text.strip(), ids, features, picked, author)
+                pipeline.mark_announced(bot.db, ids, features, bot.now())
         else:
-            if not text.strip() or not groups:
+            if not text.strip() or not picked:
                 raise HTTPException(400, "請輸入公告內容並勾選至少一個群組")
-            valid = {g["id"] for g in bot.db.groups(active_only=True)}
-            pipeline.send_combined(bot.db, bot.line, bot.now(), [g for g in groups if g in valid], text.strip(), ids, features)
+            pipeline.send_combined(bot.db, bot.line, bot.now(), picked, text.strip(), ids, features, author)
         return back("/admin/announcements")
 
     @r.post("/announcements/{aid}/text")
@@ -1038,7 +1045,7 @@ def issue_board(db, systems, now: datetime, stage: str, kind: str, group: str, s
         eligible = {g["id"] for g in pipeline.announcement_groups(db, r["id"])}
         anns = anns_by_issue.get(r["id"], [])
         r["drafts"] = [a for a in anns if a["status"] in ("draft", "failed") and a["group_id"] in eligible]
-        handled = {a["group_id"] for a in anns if a["status"] in ("sent", "skipped")}
+        handled = {a["group_id"] for a in anns if a["status"] in ("sent", "skipped", "marked")}
         r["sent_groups"] = [db.group_label(a["group_id"]) for a in anns if a["status"] == "sent"]
         if r["status"] == "wontfix":
             r["stage"] = "wontfix"
