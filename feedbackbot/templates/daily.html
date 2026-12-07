@@ -19,7 +19,7 @@
   <ol style="margin:8px 0 0;padding-left:20px">
     <li>第一次先檢查每個資料夾能不能更新：<br><code>python3 ~/feedback-bot/tools/david_sync.py --check</code></li>
     <li>每天要更新時執行：<br><code>python3 ~/feedback-bot/tools/david_sync.py</code><br>
-      它會逐一 <code>git pull</code> <code>~/workspace office/</code> 裡的系統，用 Claude Code 比對所有尚未解決的問題、整理新功能，自動上傳到這裡。</li>
+      它會逐一 <code>git pull</code> <code>~/workspace/</code> 裡的系統，用 Claude Code 比對所有尚未解決的問題、整理新功能，自動上傳到這裡。</li>
     <li>判斷已解決的問題會直接標記完成，到「<a href="/admin/issues?stage=fixed">問題 → 待公告</a>」產生公告、發送到群組。</li>
   </ol>
 </details>

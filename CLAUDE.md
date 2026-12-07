@@ -52,7 +52,7 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 | `feedbackbot/config.py` | 所有設定（環境變數） |
 | `feedbackbot/line_api.py` | LINE Messaging API（簽章驗證、回覆、推播、群組名稱、下載截圖） |
 | `feedbackbot/cli.py` | 命令列：`python -m feedbackbot serve|digest|announce|check|…` |
-| `tools/david_sync.py` | 在 Eva 的 Mac 上手動執行（不部署）：git pull `~/workspace office/` 各系統 → Claude Code 唯讀比對 → 上傳「# 每日更新報告」。只用 Python 內建模組（macOS 內建 python3 3.9 要能跑） |
+| `tools/david_sync.py` | 在 Eva 的 Mac 上手動執行（不部署）：git pull `~/workspace/` 各系統 → Claude Code 唯讀比對 → 上傳「# 每日更新報告」。只用 Python 內建模組（macOS 內建 python3 3.9 要能跑） |
 | `systems.json` | 系統清單：代號、名稱、說明、關鍵字、Bitbucket repo（不含密碼） |
 | `tests/test_flow.py` | 端對端測試（假的 LINE 與假的 Claude） |
 

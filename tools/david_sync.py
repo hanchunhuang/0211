@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""每日更新：在你的 Mac 上執行，把 ~/workspace office/ 裡的系統更新到最新，比對 David 的未解決問題，結果上傳給 David。
+"""每日更新：在你的 Mac 上執行，把 ~/workspace/ 裡的系統更新到最新，比對 David 的未解決問題，結果上傳給 David。
 
 用法（在終端機）：
     python3 ~/feedback-bot/tools/david_sync.py --check     # 只檢查：每個資料夾對應哪個系統、能不能 git pull（不會改任何東西）
@@ -29,7 +29,7 @@ import urllib.request
 from pathlib import Path
 
 DEFAULT_URL = "https://hokiyachatbot.web.app"
-DEFAULT_DIR = Path.home() / "workspace office"
+DEFAULT_DIR = Path.home() / "workspace"
 REPORT_DIR = Path.home() / "david-sync-reports"
 CLAUDE_TOOLS = ["Read", "Grep", "Glob", "Bash(git log:*)", "Bash(git show:*)", "Bash(git diff:*)", "Bash(git blame:*)"]
 HEADER = "# 每日更新報告"
@@ -126,7 +126,7 @@ def explain_empty(base: Path):
         print(f"  {kind} {x.name}")
     if not items:
         print("  （空的）")
-    print("\n可能原因：① 系統資料夾在更深的地方 → 用 --dir 指定，例如 --dir ~/\"workspace office\"/福氣科技"
+    print("\n可能原因：① 系統資料夾在更深的地方 → 用 --dir 指定，例如 --dir ~/workspace/福氣科技"
           "\n          ② 搬家時沒有帶到隱藏的 .git 資料夾（例如用 Finder 複製）→ 這些資料夾要重新 git clone"
           "\n          ③ macOS 沒給終端機讀取權限 → 系統設定 → 隱私權與安全性 → 完整磁碟取用權限 → 打開「終端機」")
 
