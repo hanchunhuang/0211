@@ -808,6 +808,193 @@ def apply_issue_check(db: DB, systems: Systems, md: str, now: datetime, author: 
     return res
 
 
+# ====================================================================== 每日更新（Mac 上的 tools/david_sync.py）
+
+
+def _checked_version(i: dict) -> str:
+    try:
+        return (json.loads(i.get("code_check") or "{}") or {}).get("version") or ""
+    except ValueError:
+        return ""
+
+
+def sync_status(db: DB, systems: Systems) -> list[dict]:
+    """給 Mac 上的同步工具：每個系統的 Bitbucket 位置、上次比對到的版本、還沒用該版本比對過的未解決問題數。"""
+    out = []
+    for sid, name in systems.options():
+        last = db.get_kv(f"last_update_commit:{sid}") or ""
+        open_ = [i for i in db.open_issues() if (i.get("system_id") or UNKNOWN) == sid]
+        out.append({"id": sid, "name": name, "repo": systems.get(sid).repo if systems.get(sid) else "",
+                    "last_version": last, "open": len(open_),
+                    "unchecked": sum(1 for i in open_ if not last or _checked_version(i) != last)})
+    return out
+
+
+def daily_prompt(db: DB, systems: Systems, system_id: str, since: str, head: str, now: datetime) -> str:
+    """給 Claude Code（無互動模式）的指令：比對最新程式與所有未解決問題，整理新功能，輸出每日更新報告。"""
+    open_issues = [i for i in db.open_issues() if (i.get("system_id") or UNKNOWN) == system_id]
+    by_issue: dict[int, list[dict]] = {}
+    for f in db.all_feedback():
+        if f.get("issue_id"):
+            by_issue.setdefault(f["issue_id"], []).append(f)
+    today = now.strftime("%Y-%m-%d")
+    rng = f"{since}..{head}" if since and since != head else ""
+    lines = [
+        f"你在「{systems.name(system_id)}」這個專案的資料夾裡，程式已經是最新版（HEAD = {head or '目前版本'}）。",
+        "請只讀取、不要修改任何檔案、不要執行 git pull／commit／push。完成兩件事，最後只輸出一份 Markdown 報告（不要有其他文字）：",
+        "",
+        "一、逐一比對下面「目前未解決的問題」，看相關程式碼與 git 紀錄（commit 訊息有 #編號 的優先），判斷是否已經解決：",
+        "- 確實在程式裡看得到修正才算「已解決」；只解決一部分的列在「部分解決」；沒解決或不確定的不要列。",
+        "- 「怎麼解」用使用者（各單位行政、照服員等）看得懂的一句話；「在哪裡」寫使用者在系統哪裡看得到（用 → 連接）。",
+        "- 「判斷依據」寫看了哪些檔案／commit（給內部參考）。",
+        "",
+        (f"二、整理 git log {rng} 的修改：使用者看得到的新功能列在「新功能」；其他修正、調整列在「其他修改」；"
+         "純重構、測試、格式調整不要列。已經列在「已解決的問題」的修改不要重複列。" if rng else
+         "二、這次沒有新的 commit：「新功能」「其他修改」寫（無）。"),
+        "",
+        "目前未解決的問題：",
+    ]
+    if not open_issues:
+        lines.append("（沒有）")
+    for i in open_issues:
+        lines.append(f"- #{i['id']} {i['title']}：{(i.get('summary') or '')[:120]}")
+        for f in by_issue.get(i["id"], [])[:3]:
+            lines.append(f"  - 客戶原話：{(f.get('detail') or '')[:120]}")
+    lines += [
+        "",
+        "報告格式（照這個格式，標題和欄位名稱不要改；某段沒有內容就寫（無））：",
+        "",
+        fixreport.DAILY_HEADER,
+        f"- 系統：{system_id}",
+        f"- 日期：{today}",
+        f"- commit 範圍：{rng or '無更新'}",
+        f"- 檢查版本：{head}",
+        "",
+        "## 已解決的問題",
+        "### #編號 問題標題",
+        "- 怎麼解：", "- 在哪裡：", "- 判斷依據：", "- commit：",
+        "",
+        "## 部分解決的問題",
+        "### #編號 問題標題",
+        "- 說明：（已經改善的部分）", "- 判斷依據：（還缺什麼）",
+        "",
+        "## 新功能",
+        "### 1. 功能名稱",
+        "- 說明：", "- 在哪裡：", "- commit：",
+        "",
+        "## 其他修改",
+        "### 1. 修改名稱",
+        "- 說明：", "- 在哪裡：", "- commit：",
+    ]
+    return "\n".join(lines)
+
+
+@dataclass
+class DailyResult:
+    ok: bool
+    system_id: str = ""
+    date: str = ""
+    resolved: list[int] = field(default_factory=list)
+    partial: list[int] = field(default_factory=list)
+    features: int = 0
+    others: int = 0
+    no_update: bool = False
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    def summary(self) -> str:
+        if not self.ok:
+            return "；".join(self.errors)
+        head = "今日無更新" if self.no_update else "已更新"
+        return (f"{self.date} {head}：解決 {len(self.resolved)} 題"
+                + (f"（{'、'.join(f'#{i}' for i in self.resolved)}）" if self.resolved else "")
+                + f"、部分解決 {len(self.partial)} 題、新功能 {self.features} 項、其他修改 {self.others} 項")
+
+
+def apply_daily_report(db: DB, systems: Systems, md: str, now: datetime, author: str = "") -> DailyResult:
+    """套用每日更新報告：已解決的問題直接標記完成（進入待公告）、部分解決加註記、
+    新功能與其他修改依日期記錄；沒有更新的日子也記一筆。同一天同一系統跑多次會合併。"""
+    rep = fixreport.parse_daily(md)
+    res = DailyResult(ok=False, errors=list(rep.errors))
+    sid = _match_system(systems, rep.system)
+    if rep.system and not sid:
+        res.errors.append(f"看不懂系統「{rep.system}」")
+    if res.errors:
+        return res
+    date = rep.date or now.strftime("%Y-%m-%d")
+    res.system_id, res.date, res.no_update = sid, date, rep.no_update and not (rep.resolved or rep.partial)
+    version = rep.version or (rep.commit_range.split("..")[-1].strip() if ".." in rep.commit_range else "")
+    label = f"📅 每日更新 {date[5:].replace('-', '/')}" + (f"（版本 {version}）" if version else "")
+    resolved_rows, partial_rows = [], []
+    for it in rep.resolved:
+        i = db.issue(it["id"])
+        if i and i["status"] == "merged":
+            i = db.issue(i.get("merged_into"))
+        if not i:
+            res.warnings.append(f"找不到問題 #{it['id']}，略過")
+            continue
+        if not it["how"]:
+            res.warnings.append(f"#{i['id']} 沒有寫「怎麼解」，改列為部分解決")
+            partial_rows.append(dict(it, id=i["id"], title=i["title"]))
+            continue
+        info = {"result": "resolved", "basis": it["basis"], "version": version, "at": now.isoformat(),
+                "how": it["how"], "where": it["where"]}
+        db.update_issue(i["id"], now, code_check=json.dumps(info, ensure_ascii=False))
+        if i["status"] not in ("resolved", "wontfix"):
+            resolve_issue(db, i["id"], it["how"], it["where"], now, commits=it["commits"])
+            db.add_issue_note(i["id"], author or "每日更新", f"{label}：已解決。{it['basis']}".strip(), now)
+        resolved_rows.append(dict(it, id=i["id"], title=i["title"]))
+        res.resolved.append(i["id"])
+    for it in rep.partial:
+        i = db.issue(it["id"])
+        if not i or i["status"] in ("resolved", "wontfix", "merged"):
+            continue
+        partial_rows.append(dict(it, id=i["id"], title=i["title"]))
+    for it in partial_rows:
+        info = {"result": "partial", "basis": "；".join(x for x in (it["how"], it["basis"]) if x), "version": version,
+                "at": now.isoformat()}
+        db.update_issue(it["id"], now, code_check=json.dumps(info, ensure_ascii=False))
+        db.add_issue_note(it["id"], author or "每日更新", f"{label}：部分解決。{info['basis']}".strip(), now)
+        res.partial.append(it["id"])
+    # 其他未解決的問題：記下已用這個版本比對過（不加備註，避免每天洗版）
+    if version and rep.checked:
+        done = set(res.resolved) | set(res.partial)
+        for i in db.open_issues():
+            if (i.get("system_id") or UNKNOWN) == sid and i["id"] not in done and _checked_version(i) != version:
+                db.update_issue(i["id"], now, code_check=json.dumps(
+                    {"result": "open", "basis": "", "version": version, "at": now.isoformat()}, ensure_ascii=False))
+    res.features, res.others = len(rep.features), len(rep.others)
+    # 依日期記錄（同一天跑多次就合併）
+    old = db.daily(date, sid) or {}
+    def merge(key, rows, ident):
+        seen = {ident(x) for x in old.get(key, [])}
+        return old.get(key, []) + [x for x in rows if ident(x) not in seen]
+    first = (old.get("range") or "").split("..")[0] if old.get("range") and ".." in old.get("range", "") else ""
+    rng = rep.commit_range if not rep.no_update else ""
+    if first and rng and ".." in rng:
+        rng = f"{first}..{rng.split('..')[-1]}"
+    db.set_daily(date, sid, {
+        "range": rng or old.get("range") or "", "version": version or old.get("version") or "",
+        "resolved": merge("resolved", resolved_rows, lambda x: x["id"]),
+        "partial": merge("partial", partial_rows, lambda x: x["id"]),
+        "features": merge("features", rep.features, lambda x: x["title"]),
+        "others": merge("others", rep.others, lambda x: x["title"]),
+        "no_update": bool(old.get("no_update", True)) and res.no_update,
+        "runs": int(old.get("runs") or 0) + 1, "updated_at": now.isoformat(), "author": author,
+    })
+    if resolved_rows or rep.features or rep.others:
+        db.add_change({
+            "system_id": sid, "issue_ids": res.resolved, "kind": "daily", "date": date, "author": author,
+            "title": f"每日更新 {date}（解決 {len(resolved_rows)} 題、新功能 {len(rep.features)} 項、其他 {len(rep.others)} 項）",
+            "commits": [c for x in resolved_rows + rep.features + rep.others for c in x["commits"]], "md": md.strip(),
+        }, now)
+    if version:
+        db.set_kv(f"last_update_commit:{sid}", version)
+        db.set_kv(f"last_update_at:{sid}", now.isoformat())
+    res.ok = True
+    return res
+
+
 def record_resolution(db: DB, issue_id: int, now: datetime, author: str = "") -> None:
     """手動標記完成（後台表單、/resolve）也記入系統修改紀錄。"""
     i = db.issue(issue_id)

@@ -365,3 +365,139 @@ def parse_check(text: str) -> ParsedCheck:
         if it["result"] == "resolved" and not it["how"]:
             rep.errors.append(f"#{it['id']} 判斷已解決，但沒有寫「怎麼改的」")
     return rep
+
+
+# ====================================================================== 每日更新報告
+# 在 Mac 上執行 tools/david_sync.py：git pull 每個系統 → Claude Code 比對最新程式與所有未解決問題、
+# 依 git 紀錄整理新功能 → 自動上傳這份報告給 David：
+#
+#     # 每日更新報告
+#     - 系統：daycare
+#     - 日期：2026-12-07
+#     - commit 範圍：825b011a..9f3e21a（沒有新的 commit 寫「無更新」）
+#     - 檢查版本：9f3e21a
+#
+#     ## 已解決的問題
+#     ### #22 親友紀錄無法列印
+#     - 怎麼解：親友聯繫紀錄可列印、下載 PDF
+#     - 在哪裡：服務對象 → 個案基本資料 → 編輯個案 →「親友聯繫紀錄」→ 列印
+#     - 判斷依據：……
+#     - commit：abc1234
+#
+#     ## 部分解決的問題
+#     ### #11 打卡定位誤判
+#     - 說明：放寬定位誤差到 100 公尺
+#     - 判斷依據：室內定位問題仍在
+#
+#     ## 新功能
+#     ### 1. 排班表可匯出 Excel
+#     - 說明：……
+#     - 在哪裡：排班 → 匯出
+#     - commit：def5678
+#
+#     ## 其他修改
+#     ### 1. 修正交通車排程時區
+#     - 說明：……
+
+DAILY_HEADER = "# 每日更新報告"
+_DAILY_SECTIONS = (("已解決", "resolved"), ("部分", "partial"), ("新功能", "features"), ("其他", "others"))
+_DAILY_KEYS = {"怎麼解": "how", "怎麼改的": "how", "怎麼改": "how", "說明": "how", "在哪裡": "where", "位置": "where",
+               "判斷依據": "basis", "原因": "basis", "commit": "commits", "Commit": "commits"}
+
+
+@dataclass
+class ParsedDaily:
+    system: str = ""
+    date: str = ""
+    commit_range: str = ""
+    version: str = ""
+    resolved: list[dict] = field(default_factory=list)   # {"id","title","how","where","basis","commits"}
+    partial: list[dict] = field(default_factory=list)
+    features: list[dict] = field(default_factory=list)   # {"title","how","where","commits"}
+    others: list[dict] = field(default_factory=list)
+    checked: bool = False          # 有「## 已解決的問題」等段落＝真的用 Claude Code 比對過
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def no_update(self) -> bool:
+        r = self.commit_range.strip()
+        return not r or r.startswith(("無", "沒有", "（無")) or (".." in r and len(set(x.strip() for x in r.split(".."))) == 1)
+
+
+def is_daily_report(text: str) -> bool:
+    return (text or "").lstrip().startswith(DAILY_HEADER)
+
+
+def parse_daily(text: str) -> ParsedDaily:
+    rep = ParsedDaily()
+    if not is_daily_report(text):
+        rep.errors.append(f"第一行要是「{DAILY_HEADER}」")
+        return rep
+    section = None
+    item: dict | None = None
+    last_key: str | None = None
+    for raw in text.splitlines()[1:]:
+        line = raw.rstrip()
+        h2 = re.match(r"^##\s+(.*)$", line)
+        if h2:
+            name = h2.group(1).strip()
+            section = next((k for word, k in _DAILY_SECTIONS if name.startswith(word)), None)
+            rep.checked = rep.checked or section is not None
+            item, last_key = None, None
+            continue
+        h3 = re.match(r"^###\s+(.*)$", line)
+        if h3 and section:
+            heading = h3.group(1).strip()
+            item = {"title": heading, "how": "", "where": "", "basis": "", "commits": []}
+            if section in ("resolved", "partial"):
+                m = re.match(r"^#?(\d+)\b\s*(.*)$", heading)
+                if not m:
+                    item = None
+                    continue
+                item.update(id=int(m.group(1)), title=m.group(2).strip())
+            else:
+                m = re.match(r"^\d+[.、)）]\s*(.+)$", heading)
+                if m:
+                    item["title"] = m.group(1).strip()
+            getattr(rep, section).append(item)
+            last_key = None
+            continue
+        kv = _key_value(line)
+        if section is None:
+            if kv:
+                k, v = kv
+                if k == "系統":
+                    rep.system = v
+                elif k == "日期":
+                    rep.date = v
+                elif k in ("檢查版本", "版本"):
+                    rep.version = v
+                elif k.lower().startswith("commit"):
+                    rep.commit_range = v
+            continue
+        if item is None:
+            continue
+        if kv and kv[0] in _DAILY_KEYS:
+            key, v = _DAILY_KEYS[kv[0]], kv[1]
+            if key == "commits":
+                item["commits"] += [x for x in re.split(r"[,\s，、]+", v) if x and not x.startswith("（")]
+            else:
+                item[key] = v
+            last_key = key if key != "commits" else None
+        elif kv and len(kv[0]) <= 8:
+            last_key = None
+        elif last_key and line.strip():
+            item[last_key] = (item[last_key] + "\n" + re.sub(r"^\s*[-*]\s*", "", line).strip()).strip()
+    placeholder = re.compile(r"^（[^）]*）$")
+    for lst in (rep.resolved, rep.partial, rep.features, rep.others):
+        for it in lst:
+            for k in ("how", "where", "basis"):
+                if placeholder.match(it[k]):
+                    it[k] = ""
+    for lst in ("features", "others"):     # 「（無）」之類的空項目
+        setattr(rep, lst, [x for x in getattr(rep, lst) if x["title"] and not placeholder.match(x["title"])])
+    if not rep.system:
+        rep.errors.append("沒有寫「- 系統：」")
+    if rep.date and not re.match(r"^\d{4}-\d{2}-\d{2}$", rep.date):
+        rep.errors.append(f"日期格式要是 YYYY-MM-DD（目前是 {rep.date}）")
+    return rep

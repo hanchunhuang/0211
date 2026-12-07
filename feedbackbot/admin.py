@@ -312,8 +312,7 @@ def build_router(get_bot: Callable) -> APIRouter:
         here = str(request.url.path) + (f"?{request.url.query}" if request.url.query else "")
         return render(request, "issues.html", board=board, stage=board["stage"], kind=kind, group=group,
                       system=system, scope=scope, days=board["days"], groups=bot.db.groups(), label=bot.db.group_label, here=here,
-                      STAGES=STAGES, RESULTS=fixreport.RESULTS, checked=checked,
-                      check_systems=board["check_systems"])
+                      STAGES=STAGES, RESULTS=fixreport.RESULTS, checked=checked)
 
     @r.get("/issues/{iid}", response_class=HTMLResponse)
     def issue_detail(request: Request, iid: int):
@@ -403,6 +402,10 @@ def build_router(get_bot: Callable) -> APIRouter:
     @r.post("/fixes/check", response_class=HTMLResponse)
     def fix_check(request: Request, md: str = Form(...)):
         bot = get_bot()
+        if fixreport.is_daily_report(md):
+            rep = fixreport.parse_daily(md)
+            return render(request, "fix_new.html", md=md, blank="", check=None, upd=None, daily=rep,
+                          daily_sid=pipeline._match_system(bot.systems, rep.system))
         if fixreport.is_check_report(md):
             return render(request, "fix_new.html", md=md, blank="", check=None, upd=None,
                           chk=pipeline.check_issue_check(bot.db, bot.systems, md), RESULTS=fixreport.RESULTS)
@@ -508,6 +511,21 @@ def build_router(get_bot: Callable) -> APIRouter:
         return back(f"/admin/systems/{sid}")
 
     # ------------------------------------------------------------ 單位報表（每天／每月）
+    @r.get("/daily", response_class=HTMLResponse)
+    def daily(request: Request, month: str = "", system: str = ""):
+        bot = get_bot()
+        board = daily_board(bot.db, bot.systems, bot.now(), month, system)
+        return render(request, "daily.html", board=board, system=system, months=_month_options(bot.db, bot.now()))
+
+    @r.post("/daily/apply")
+    def daily_apply(request: Request, md: str = Form(...)):
+        bot = get_bot()
+        res = pipeline.apply_daily_report(bot.db, bot.systems, md, bot.now(),
+                                          unquote(request.cookies.get("fbot_author", "")))
+        if not res.ok:
+            raise HTTPException(400, "；".join(res.errors))
+        return back(f"/admin/daily?month={res.date[:7]}#d{res.date}")
+
     @r.get("/unit-report", response_class=HTMLResponse)
     def unit_report(request: Request, period: str = "month", date: str = "", group: str = ""):
         bot = get_bot()
@@ -939,10 +957,33 @@ def issue_board(db, systems, now: datetime, stage: str, kind: str, group: str, s
             label = d or "未知日期"
         day_list.append({"date": d, "label": label, "items": items,
                          "need": sum(1 for x in items if x["stage"] in ("todo", "doing", "fixed"))})
-    check_systems = []
-    for sid, name in systems.options():
-        n = sum(1 for i in data.issues if i["status"] not in CLOSED and (i.get("system_id") or "unknown") == sid)
-        if n:
-            check_systems.append((sid, name, n))
-    return {"stage": stage, "days": days, "counts": counts, "day_list": day_list, "total": len(out),
-            "check_systems": check_systems}
+    return {"stage": stage, "days": days, "counts": counts, "day_list": day_list, "total": len(out)}
+
+
+# ====================================================================== 每日更新
+
+
+def daily_board(db, systems, now: datetime, month: str, system: str) -> dict:
+    """某個月每一天的更新紀錄（新到舊）；沒有執行比對的日子也列出來。"""
+    today = now.strftime("%Y-%m-%d")
+    month = month if re.match(r"^\d{4}-\d{2}$", month or "") else today[:7]
+    start, end = db.month_range(month)
+    rows = [d for d in db.dailies(start, end) if not system or d["system_id"] == system]
+    by_day: dict[str, list[dict]] = {}
+    for d in rows:
+        by_day.setdefault(d["date"], []).append(d)
+    days = []
+    d = datetime.strptime(min(end, (now + timedelta(days=1)).strftime("%Y-%m-%d")), "%Y-%m-%d") - timedelta(days=1)
+    first = datetime.strptime(start, "%Y-%m-%d")
+    total = {"resolved": 0, "features": 0, "others": 0, "runs": 0}
+    while d >= first:
+        key = d.strftime("%Y-%m-%d")
+        items = sorted(by_day.get(key, []), key=lambda x: systems.name(x["system_id"]))
+        sums = {k: sum(len(x.get(k) or []) for x in items) for k in ("resolved", "partial", "features", "others")}
+        for k in ("resolved", "features", "others"):
+            total[k] += sums[k]
+        total["runs"] += 1 if items else 0
+        days.append({"date": key, "label": f"{d.month}/{d.day}（{_WEEKDAY[d.weekday()]}）", "items": items,
+                     "ran": bool(items), "updated": sum(1 for x in items if not x.get("no_update")), **sums})
+        d -= timedelta(days=1)
+    return {"month": month, "days": days, "total": total}

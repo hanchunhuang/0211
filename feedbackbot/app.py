@@ -7,6 +7,7 @@ LINE Developers 的 Webhook URL 設為 https://你的網域/callback
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 import threading
 
@@ -18,6 +19,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.responses import PlainTextResponse
 
 from . import commands, fixreport, pipeline
 from .admin import LoginRequired, build_router, login_redirect_handler
@@ -378,7 +380,7 @@ def create_app(bot: Bot | None = None, start_scheduler: bool = True) -> FastAPI:
         if b is not None and not b.self_url and request.url.hostname and request.url.hostname.endswith(".run.app"):
             b.self_url = f"https://{request.url.hostname}"  # 記下自己的 Cloud Run 網址
         resp = await call_next(request)
-        if request.url.path.startswith(("/admin", "/tasks")):
+        if request.url.path.startswith(("/admin", "/tasks", "/sync")):
             # 不讓 Firebase Hosting／瀏覽器快取後台頁面
             resp.headers["Cache-Control"] = "private, no-store"
         return resp
@@ -400,6 +402,38 @@ def create_app(bot: Bot | None = None, start_scheduler: bool = True) -> FastAPI:
         if job not in jobs:
             raise HTTPException(status_code=404, detail="unknown job")
         return {"ok": True, "summary": jobs[job]()}
+
+    # ---------------- 每日更新：給 Mac 上的 tools/david_sync.py（帶 X-Task-Token） ----------------
+    def _sync_auth(request: Request) -> Bot:
+        b = get_bot()
+        token = request.headers.get("x-task-token", "")
+        if not b.s.task_token or not secrets.compare_digest(token.encode(), b.s.task_token.encode()):
+            raise HTTPException(status_code=403, detail="forbidden")
+        return b
+
+    @api.get("/sync/status")
+    def sync_status(request: Request) -> dict:
+        b = _sync_auth(request)
+        return {"ok": True, "systems": pipeline.sync_status(b.db, b.systems)}
+
+    @api.get("/sync/prompt/{sid}", response_class=PlainTextResponse)
+    def sync_prompt(sid: str, request: Request, since: str = "", head: str = "") -> str:
+        b = _sync_auth(request)
+        if not b.systems.valid(sid):
+            raise HTTPException(status_code=404, detail="unknown system")
+        clean = lambda v: re.sub(r"[^0-9a-fA-F]", "", v)[:40]   # noqa: E731 只接受 commit 編號
+        return pipeline.daily_prompt(b.db, b.systems, sid, clean(since), clean(head), b.now())
+
+    @api.post("/sync/report")
+    async def sync_report(request: Request) -> dict:
+        b = _sync_auth(request)
+        md = (await request.body()).decode("utf-8", "replace")
+        if len(md) > 500_000:
+            raise HTTPException(status_code=413, detail="too large")
+        res = pipeline.apply_daily_report(b.db, b.systems, md, b.now(), request.headers.get("x-author", "")[:40])
+        return {"ok": res.ok, "summary": res.summary(), "system": res.system_id, "date": res.date,
+                "resolved": res.resolved, "partial": res.partial, "features": res.features, "others": res.others,
+                "warnings": res.warnings, "errors": res.errors}
 
     @api.post("/callback")
     async def callback(request: Request, background: BackgroundTasks) -> dict:

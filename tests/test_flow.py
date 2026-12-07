@@ -1055,7 +1055,7 @@ def test_issue_check_report_from_latest_code(env):
     bot.s.admin_web_password = "pw"
     origin = {"origin": "http://testserver"}
     client.post("/admin/login", data={"password": "pw"}, headers=origin)
-    assert "用最新程式比對問題" in client.get("/admin/issues").text
+    assert "每日更新" in client.get("/admin/issues").text
     txt = client.get(f"/admin/systems/{sid}/check-prompt.txt").text      # 問題頁按鈕直接複製
     assert txt == prompt and client.get("/admin/systems/nope/check-prompt.txt").status_code == 404
     page = client.get(f"/admin/systems/{sid}").text                 # 系統紀錄只留三樣
@@ -1149,3 +1149,120 @@ def test_duplicate_drafts_for_same_group_are_voided(env):
     bot.s.admin_web_password = "pw"
     client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
     assert "已被新草稿取代" in client.get("/admin/announcements").text
+
+
+def test_daily_update_sync_api_and_tab(env):
+    """每日更新：Mac 工具取狀態與指令 → 上傳每日更新報告 → 已解決直接標記完成、新功能依日期記錄、無更新也記一筆。"""
+    bot, line, client = env
+    bot.s.task_token = "tok"
+    H = {"x-task-token": "tok"}
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"), text_ev(GA, "U3", "可以加庫存提醒嗎"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    bot.now = lambda: datetime(2026, 12, 7, 9, 0, tzinfo=TZ)
+    export, stock = issue_by_title(bot, "匯出缺出貨日期"), issue_by_title(bot, "低庫存提醒")
+    sid = export["system_id"]
+    # 沒帶密碼／密碼錯 → 擋下
+    assert client.get("/sync/status").status_code == 403
+    assert client.get("/sync/status", headers={"x-task-token": "bad"}).status_code == 403
+    st = client.get("/sync/status", headers=H).json()["systems"]
+    me = next(s for s in st if s["id"] == sid)
+    assert me["open"] == 2 and me["unchecked"] == 2 and me["last_version"] == ""
+    prompt = client.get(f"/sync/prompt/{sid}?since=825b011a&head=9f3e21a';rm", headers=H).text
+    assert "git log 825b011a..9f3e21a" in prompt and "# 每日更新報告" in prompt and f"#{export['id']}" in prompt
+    assert ";rm" not in prompt                                         # 只接受 commit 編號
+    md = f"""# 每日更新報告
+- 系統：{sid}
+- 日期：2026-12-07
+- commit 範圍：825b011a..9f3e21a
+- 檢查版本：9f3e21a
+
+## 已解決的問題
+### #{export['id']} 匯出缺出貨日期
+- 怎麼解：匯出 Excel 多了出貨日期欄位
+- 在哪裡：訂單管理 → 匯出 Excel
+- 判斷依據：OrderExport.php
+- commit：9f3e21a
+
+## 部分解決的問題
+（無）
+
+## 新功能
+### 1. 排班表可匯出 Excel
+- 說明：排班表可以匯出成 Excel
+- 在哪裡：排班 → 匯出
+
+## 其他修改
+（無）
+"""
+    r = client.post("/sync/report", content=md.encode("utf-8"), headers=H).json()
+    assert r["ok"] and r["resolved"] == [export["id"]] and r["features"] == 1
+    i = bot.db.issue(export["id"])
+    assert i["status"] == "resolved" and i["resolution_location"] == "訂單管理 → 匯出 Excel"
+    assert json.loads(bot.db.issue(stock["id"])["code_check"])["version"] == "9f3e21a"   # 其他問題記下已比對
+    me = next(s for s in client.get("/sync/status", headers=H).json()["systems"] if s["id"] == sid)
+    assert me["last_version"] == "9f3e21a" and me["unchecked"] == 0 and me["open"] == 1
+    # 隔天沒有更新：工具不呼叫 Claude Code，只上傳一筆無更新
+    bot.now = lambda: datetime(2026, 12, 8, 9, 0, tzinfo=TZ)
+    none = f"# 每日更新報告\n- 系統：{sid}\n- 日期：2026-12-08\n- commit 範圍：無更新\n- 檢查版本：9f3e21a\n"
+    r = client.post("/sync/report", content=none.encode("utf-8"), headers=H).json()
+    assert r["ok"] and "今日無更新" in r["summary"]
+    # 後台「每日更新」
+    bot.s.admin_web_password = "pw"
+    origin = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=origin)
+    page = client.get("/admin/daily?month=2026-12").text
+    assert "12/7（一）" in page and "排班表可匯出 Excel" in page and "訂單管理 → 匯出 Excel" in page
+    assert "12/8（二）" in page and "今日無更新" in page and "沒有執行比對" in page   # 12/1～12/6 沒有執行
+    assert "本月：解決 1 題・新功能 1 項" in page
+    assert "產生群組公告" in client.get("/admin/issues?stage=fixed").text         # 已解決的進入待公告
+    # 手動上傳也可以（備用）
+    page = client.post("/admin/fixes/check", data={"md": md.replace("2026-12-07", "2026-12-08")}, headers=origin).text
+    assert "每日更新報告" in page and "確認套用" in page
+    assert client.post("/sync/report", content=b"# not a report", headers=H).json()["ok"] is False
+
+
+def test_david_sync_tool_checks_git_folders(tmp_path):
+    """Mac 工具：找出系統資料夾、從 origin 判斷 Bitbucket 位置、檢查能不能 git pull、抽出報告。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("david_sync", Path(__file__).parent.parent / "tools" / "david_sync.py")
+    ds = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ds)
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "master", str(remote))
+    ws = tmp_path / "workspace office"
+    ws.mkdir()
+    a = ws / "line-hokiya-survey"
+    _git(ws, "clone", "-q", str(remote), str(a))
+    for k, v in (("user.email", "t@example.com"), ("user.name", "t")):
+        _git(a, "config", k, v)
+    (a / "a.txt").write_text("1", encoding="utf-8")
+    _git(a, "add", "-A")
+    _git(a, "commit", "-q", "-m", "init")
+    _git(a, "push", "-q", "origin", "master")
+    _git(a, "remote", "set-url", "origin", "https://user:secret@bitbucket.org/hokiya/line-hokiya-survey.git")
+    slug, shown = ds.repo_slug(a)
+    assert slug == "hokiya/line-hokiya-survey" and "secret" not in shown
+    _git(a, "remote", "set-url", "origin", str(remote))
+    (ws / "not-git").mkdir()
+    assert ds.find_repos(ws) == [a]
+    ok, why = ds.pull_check(a)
+    assert ok and "已是最新" in why
+    # 遠端有新 commit → 可以 pull
+    b = tmp_path / "other"
+    _git(tmp_path, "clone", "-q", str(remote), str(b))
+    for k, v in (("user.email", "t@example.com"), ("user.name", "t")):
+        _git(b, "config", k, v)
+    (b / "b.txt").write_text("2", encoding="utf-8")
+    _git(b, "add", "-A")
+    _git(b, "commit", "-q", "-m", "feat")
+    _git(b, "push", "-q", "origin", "master")
+    ok, why = ds.pull_check(a)
+    assert ok and "1 個新 commit" in why
+    # 兩邊都有新 commit → 不行（需要手動合併）
+    (a / "c.txt").write_text("3", encoding="utf-8")
+    _git(a, "add", "-A")
+    _git(a, "commit", "-q", "-m", "local")
+    ok, why = ds.pull_check(a)
+    assert not ok and "手動合併" in why
+    assert ds.extract_report("好的，以下是報告：\n```markdown\n# 每日更新報告\n- 系統：x\n```").startswith("# 每日更新報告\n- 系統：x")
+    assert ds.extract_report("沒有報告") == ""

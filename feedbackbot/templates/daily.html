@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}每日更新｜回饋後台{% endblock %}
+{% block body %}
+<style>
+.dday { margin: 14px 0 6px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.dday h2 { margin: 0; font-size: 16px; }
+.dsys { padding: 10px 14px; border-bottom: 1px solid var(--grid); }
+.dsys:last-child { border-bottom: 0; }
+.dsys .hd { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.ditem { margin: 6px 0 0 4px; font-size: 14px; }
+.ditem .where { color: var(--text-2); font-size: 13px; }
+.muted-day { color: var(--text-3); font-size: 13px; padding: 2px 0 6px; }
+.howto { font-size: 13px; }
+.howto code { white-space: pre-wrap; word-break: break-all; }
+</style>
+<h1>每日更新</h1>
+<details class="card howto" style="margin-bottom:12px;padding:10px 14px">
+  <summary><b>怎麼更新？</b> <span class="sub">在你的 Mac 終端機執行一個指令</span></summary>
+  <ol style="margin:8px 0 0;padding-left:20px">
+    <li>第一次先檢查每個資料夾能不能更新：<br><code>python3 ~/feedback-bot/tools/david_sync.py --check</code></li>
+    <li>每天要更新時執行：<br><code>python3 ~/feedback-bot/tools/david_sync.py</code><br>
+      它會逐一 <code>git pull</code> <code>~/workspace office/</code> 裡的系統，用 Claude Code 比對所有尚未解決的問題、整理新功能，自動上傳到這裡。</li>
+    <li>判斷已解決的問題會直接標記完成，到「<a href="/admin/issues?stage=fixed">問題 → 待公告</a>」產生公告、發送到群組。</li>
+  </ol>
+</details>
+<form class="filters" method="get">
+  <select name="month" aria-label="月份">{% for m in months %}<option value="{{ m }}" {{ 'selected' if m == board.month }}>{{ m }}</option>{% endfor %}</select>
+  <select name="system" aria-label="系統"><option value="">全部系統</option>
+    {% for sid, sname in sys_options %}<option value="{{ sid }}" {{ 'selected' if system == sid }}>{{ sname | shortname }}</option>{% endfor %}</select>
+  <button>查看</button>
+  <span class="sub">本月：解決 {{ board.total.resolved }} 題・新功能 {{ board.total.features }} 項・其他修改 {{ board.total.others }} 項・執行 {{ board.total.runs }} 天</span>
+</form>
+
+{% for d in board.days %}
+<div class="dday" id="d{{ d.date }}"><h2>{{ d.label }}</h2>
+  {% if d.ran %}<span class="sub">{% if d.updated %}更新 {{ d.updated }} 套系統{% else %}今日無更新{% endif %}・解決 {{ d.resolved }} 題{% if d.partial %}・部分解決 {{ d.partial }} 題{% endif %}・新功能 {{ d.features }} 項{% if d.others %}・其他修改 {{ d.others }} 項{% endif %}</span>
+  {% if d.resolved %}<a class="sub" href="/admin/issues?stage=fixed">→ 到待公告</a>{% endif %}
+  {% endif %}</div>
+{% if d.ran %}
+<div class="card" style="padding:0">
+  {% for x in d['items'] %}
+  <div class="dsys">
+    <div class="hd"><b>{{ sysname(x.system_id) | shortname }}</b>
+      <span class="sub">{% if x.no_update %}今日無更新{% elif x.range %}git：<code>{{ x.range }}</code>{% endif %}・解決 {{ x.resolved | length }}・新功能 {{ x.features | length }}{% if x.runs and x.runs > 1 %}・執行 {{ x.runs }} 次{% endif %}</span></div>
+    {% for r in x.resolved %}<div class="ditem">✅ <a href="/admin/issues/{{ r.id }}">#{{ r.id }} {{ r.title }}</a>
+      <div class="where">怎麼解：{{ r.how }}{% if r.where %}<br>📍 {{ r.where }}{% endif %}</div></div>{% endfor %}
+    {% for r in x.partial %}<div class="ditem">🟡 部分解決 <a href="/admin/issues/{{ r.id }}">#{{ r.id }} {{ r.title }}</a>
+      {% if r.how or r.basis %}<div class="where">{{ r.how }}{% if r.basis %}（{{ r.basis }}）{% endif %}</div>{% endif %}</div>{% endfor %}
+    {% for f in x.features %}<div class="ditem">✨ 新功能：{{ f.title }}
+      <div class="where">{{ f.how }}{% if f.where %}<br>📍 {{ f.where }}{% endif %}</div></div>{% endfor %}
+    {% for f in x.others %}<div class="ditem">🔧 {{ f.title }}{% if f.how %}<div class="where">{{ f.how }}{% if f.where %}・📍 {{ f.where }}{% endif %}</div>{% endif %}</div>{% endfor %}
+  </div>
+  {% endfor %}
+</div>
+{% else %}<div class="muted-day">沒有執行比對</div>{% endif %}
+{% endfor %}
+{% endblock %}

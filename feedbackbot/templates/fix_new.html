@@ -9,6 +9,21 @@
   <li><strong># 系統更新報告</strong>：開發團隊改了程式後，由 Claude Code 依 git 紀錄整理的報告（到「系統紀錄」頁複製給 Claude Code 的指令）。</li>
 </ul>
 
+{% if daily %}
+<div class="card" style="margin-bottom:16px">
+  {% if not daily.errors and daily_sid %}
+    <strong>✅ 每日更新報告：{{ sysname(daily_sid) }}（{{ daily.date or '今天' }}）</strong>
+    <p class="sub">解決 {{ daily.resolved | length }} 題、部分解決 {{ daily.partial | length }} 題、新功能 {{ daily.features | length }} 項、其他修改 {{ daily.others | length }} 項。已解決的問題會直接標記完成。</p>
+    <ul>{% for r in daily.resolved %}<li>✅ #{{ r.id }} {{ r.title }}：{{ r.how }}{% if r.where %}（📍 {{ r.where }}）{% endif %}</li>{% endfor %}
+      {% for f in daily.features %}<li>✨ {{ f.title }}</li>{% endfor %}</ul>
+    <form method="post" action="/admin/daily/apply"><input type="hidden" name="md" value="{{ md }}"><button class="primary">確認套用</button></form>
+  {% else %}
+    <strong style="color:var(--bad)">⚠️ 還不能套用，請修正：</strong>
+    <ul>{% for e in daily.errors %}<li>{{ e }}</li>{% endfor %}{% if not daily_sid %}<li>看不懂系統「{{ daily.system }}」</li>{% endif %}</ul>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if chk %}
 <div class="card" style="margin-bottom:16px">
   {% if chk.ok %}

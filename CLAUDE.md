@@ -48,10 +48,11 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 | `feedbackbot/files.py` | 截圖儲存：Firebase Storage（`GcsFiles`）或本機 |
 | `feedbackbot/systems.py` | 多系統設定（讀 `systems.json`）、各系統程式庫位置與權杖 |
 | `feedbackbot/repo.py` | 唯讀讀取系統程式碼（只在 `CODE_ANALYSIS=true` 時用） |
-| `feedbackbot/fixreport.py` | 「# 修改回報」「# 系統更新報告」「# 問題檢查報告」三種 Markdown 的格式、範本與解析 |
+| `feedbackbot/fixreport.py` | 「# 修改回報」「# 系統更新報告」「# 問題檢查報告」「# 每日更新報告」的格式、範本與解析 |
 | `feedbackbot/config.py` | 所有設定（環境變數） |
 | `feedbackbot/line_api.py` | LINE Messaging API（簽章驗證、回覆、推播、群組名稱、下載截圖） |
 | `feedbackbot/cli.py` | 命令列：`python -m feedbackbot serve|digest|announce|check|…` |
+| `tools/david_sync.py` | 在 Eva 的 Mac 上手動執行（不部署）：git pull `~/workspace office/` 各系統 → Claude Code 唯讀比對 → 上傳「# 每日更新報告」。只用 Python 內建模組（macOS 內建 python3 3.9 要能跑） |
 | `systems.json` | 系統清單：代號、名稱、說明、關鍵字、Bitbucket repo（不含密碼） |
 | `tests/test_flow.py` | 端對端測試（假的 LINE 與假的 Claude） |
 
@@ -64,7 +65,8 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 | `feedback` | 從訊息萃取的回饋；`group_id`、`issue_id`、`system_id`、`kind`、`title`、`detail`、`reporter`、`asked_at`（實際提問時間，報表用）、`digest_date` |
 | `issues` | 問題；`system_id`、`status`（open 待處理／collected 已歸納／analyzed／in_progress 處理中／resolved／wontfix／merged）、`status_changed_at`、`resolution_note`（怎麼改的）、`resolution_location`（在哪裡）、`resolved_at`、`notes`（協作備註 JSON）、`code_check`（最新程式檢查結果 JSON）、`merged_into` |
 | `announcements` | 公告草稿；`status`：draft／sent／skipped（管理者略過＝不再提醒）／replaced（重複草稿自動作廢）／failed。已有待發草稿的問題不會再產生新草稿（`pending_issue_ids`）；`pipeline.dedupe_drafts` 每個群組只留涵蓋最多問題的草稿（開問題頁、公告頁、略過、發送前都會執行） |
-| `changes` | 系統修改紀錄（修改回報、更新報告、手動完成） |
+| `changes` | 系統修改紀錄（修改回報、更新報告、手動完成、每日更新 `kind: daily`） |
+| `daily_updates` | 每日更新：id＝`{日期}_{系統}`；`range`（commit 範圍）、`version`、`resolved`／`partial`／`features`／`others`（清單）、`no_update`、`runs`。同一天跑多次會合併 |
 | `kv` | 雜項：`last_update_commit:{系統}`、`system_summary:{系統}` 等 |
 
 時間一律存成含時區（Asia/Taipei）的 ISO 字串，可以直接用字串比較。JSON 類欄位（`message_ids`、`issue_ids`、`notes`、`analysis`）存成字串。
@@ -83,7 +85,8 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 
 ## 後台頁面（選單順序）
 
-總覽 → 單位報表（每天／每月各單位提出與解決的問題，可下載 CSV）→ 問題（以日期為主的看板，見下）→ 原始訊息（中心分頁、月份、下載當月 CSV）
+總覽 → 單位報表（每天／每月各單位提出與解決的問題，可下載 CSV）→ 問題（以日期為主的看板，見下）
+→ 每日更新（每天每個系統：解了哪些問題、怎麼解、在哪裡、新功能；沒執行／無更新的日子也列出）→ 原始訊息（中心分頁、月份、下載當月 CSV）
 → 系統紀錄（只放三樣：同步開發團隊的修改、現況摘要、修改紀錄；處理問題一律在問題頁）→ 公告 → 單位（群組設定：中心名稱、使用系統、處理方式）。
 
 ### 問題頁（`admin.issue_board` + `issues.html`）
@@ -95,13 +98,24 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 📣 產生群組公告（`/admin/issues/{id}/announce`，會用 Claude）、草稿直接 📤 發送到群組／略過。
 這些表單都帶 `next`（經 `_safe_next` 只允許 `/admin` 開頭）讓動作後回到列表。
 
-## 三種回報 Markdown（格式定義在 `fixreport.py`）
+## 每日更新（主要流程：`tools/david_sync.py` → `/sync/*` → `pipeline.apply_daily_report`）
+
+Eva 手動在 Mac 執行 `python3 ~/feedback-bot/tools/david_sync.py`（`--check` 只檢查資料夾能否 git pull）。工具用 origin 網址（`git config remote.origin.url`，
+不要用 `get-url`，會被 insteadOf 改寫）對應 `systems.json` 的 `repo`；`git pull --ff-only`；有新 commit 或有還沒用最新版比對過的問題（`unchecked`）
+才呼叫 `claude -p`（只允許 Read/Grep/Glob/git log/show/diff/blame），否則上傳「無更新」報告。上傳密碼沿用 `task-token`（工具用 Mac 的 gcloud 取得）。
+伺服器端點（帶 `X-Task-Token`）：`GET /sync/status`、`GET /sync/prompt/{系統}?since=&head=`（`pipeline.daily_prompt`）、`POST /sync/report`。
+套用：已解決 → 直接 `resolve_issue`（進入待公告）＋備註；部分解決 → 備註；其他未解決問題記下 `code_check.version`；
+新功能／其他修改依日期存進 `daily_updates`；`kv last_update_commit:{系統}` 更新成這次的版本（系統紀錄頁的同步點也跟著更新）。
+
+## 回報 Markdown（格式定義在 `fixreport.py`；都可以在「上傳報告」頁手動貼上，當作備用）
+
+- `# 每日更新報告`：上面每日更新工具產生（`## 已解決的問題`／`## 部分解決的問題`／`## 新功能`／`## 其他修改`，各項 `### `）。
 
 - `# 修改回報`：處理完特定問題後回報。每個問題一段 `## #編號 標題`，含「怎麼改的」「在哪裡」；另可有「技術說明」「注意事項」。
 - `# 系統更新報告`：開發團隊改了程式後，用 Claude Code 依 git 紀錄整理。`## 變更項目` 下每項 `### N. 標題`，含類型、說明、位置、相關問題、commit、技術說明。
   「系統紀錄」頁會產生給 Claude Code 的完整指令（含上次同步的 commit 與未解決問題）。
 - `# 問題檢查報告`：不分群組、不管上次同步到哪：Claude Code `git pull` 最新版後，逐一判斷該系統所有未完成問題
-  「已解決／部分解決／未解決／無法判斷」（`pipeline.check_prompt`；問題頁上方每個系統一個按鈕直接複製，取自 `/admin/systems/{id}/check-prompt.txt`）。每題 `## #編號 標題`，含結果、怎麼改的、在哪裡、判斷依據、commit。
+  「已解決／部分解決／未解決／無法判斷」（`pipeline.check_prompt`，`/admin/systems/{id}/check-prompt.txt`；已由每日更新取代，保留當備用）。每題 `## #編號 標題`，含結果、怎麼改的、在哪裡、判斷依據、commit。
   上傳後（`/admin/checks/apply` 或 LINE 私訊貼上）：勾選的已解決問題標記完成 → 進入「待公告」；每題的結果存在 issue 的 `code_check`（JSON），
   未結案的加一則協作備註，問題頁顯示 🔍 檢查結果；記入修改紀錄（`kind: check`），`kv` 記 `last_check:{系統}`。
 

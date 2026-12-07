@@ -348,6 +348,18 @@ class DB:
         where = [("system_id", "==", system_id)] if system_id else []
         return sorted(self.s.find("changes", where), key=lambda c: c["id"], reverse=True)
 
+    # ================================================================ daily_updates（每日更新：每天每個系統一筆）
+    def daily(self, date: str, system_id: str) -> dict | None:
+        return self.s.get("daily_updates", f"{date}_{system_id}")
+
+    def set_daily(self, date: str, system_id: str, data: dict) -> None:
+        self.s.set("daily_updates", f"{date}_{system_id}", {"date": date, "system_id": system_id, **data})
+
+    def dailies(self, start: str, end: str) -> list[dict]:
+        """start <= 日期 < end（YYYY-MM-DD）。"""
+        rows = self.s.find("daily_updates", [("date", ">=", start), ("date", "<", end)])
+        return sorted(rows, key=lambda d: (d["date"], d["system_id"]), reverse=True)
+
     # ================================================================ reports
     def save_report(self, name: str, content: str, now: datetime) -> None:
         self.s.set("reports", name, {"name": name, "content": content, "created_at": now.isoformat()})
