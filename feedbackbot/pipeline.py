@@ -1501,6 +1501,39 @@ def record_marked(db: DB, now: datetime, text: str, issue_ids: list[int], featur
     return out
 
 
+def backfill_marked(db: DB, systems: Systems, now: datetime) -> list[int]:
+    """補記：已標記公告（問題 announced_at、新功能 announced_features）卻沒有任何公告紀錄的
+    （例如舊版標記時還不會留紀錄），補一筆 marked 紀錄。同一次標記（同一時間）的問題合成一筆。"""
+    anns = db.announcements()
+    recorded_ids = {i for a in anns if a["status"] in ("sent", "marked") for i in json.loads(a["issue_ids"] or "[]")}
+    recorded_feats = {t for a in anns if a["status"] in ("sent", "marked") for t in json.loads(a.get("features") or "[]")}
+    by_time: dict[str, list[int]] = {}
+    for i in db.all_issues():
+        if i.get("announced_at") and i["id"] not in recorded_ids:
+            by_time.setdefault(i["announced_at"], []).append(i["id"])
+    start = (now - timedelta(days=120)).strftime("%Y-%m-%d")
+    feats = []
+    for d in db.dailies(start, (now + timedelta(days=1)).strftime("%Y-%m-%d")):
+        for t in d.get("announced_features") or []:
+            if t not in recorded_feats:
+                feats.append(f"{d['date']}|{d['system_id']}|{t}")
+    made = []
+    for at, ids in sorted(by_time.items()):
+        made += record_marked(db, now, compose_announcement(db, systems, ids, []), ids, [], [], "（補記）")
+        db.s.update("announcements", made[-1], {"sent_at": at, "for_date": at[:10]})
+    if feats:
+        made += record_marked(db, now, _compose_marked_features(db, systems, feats), [], feats, [], "（補記）")
+    return made
+
+
+def _compose_marked_features(db: DB, systems: Systems, keys: list[str]) -> str:
+    """已標記的新功能（不在待公告清單裡了）組成文字。"""
+    out = ["（補記）以下新功能已標記為已公告："]
+    for date, sid, title in _feature_keys(keys):
+        out.append(f"- {re.sub(r'[（(].*$', '', systems.name(sid))}：{title}（{date}）")
+    return "\n".join(out)
+
+
 def send_combined(db: DB, line, now: datetime, group_ids: list[str], text: str, issue_ids: list[int],
                   feature_keys: list[str], author: str = "") -> list[tuple[int, str]]:
     """把整理好的公告發送到勾選的群組，接著把這些問題與新功能標記為已公告。"""

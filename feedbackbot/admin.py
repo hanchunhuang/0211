@@ -665,6 +665,7 @@ def build_router(get_bot: Callable) -> APIRouter:
         bot = get_bot()
         db = bot.db
         pipeline.dedupe_drafts(db, bot.now())
+        pipeline.backfill_marked(db, bot.systems, bot.now())     # 舊版標記已公告時沒留紀錄 → 補記
         board = issue_board(db, bot.systems, bot.now(), "fixed", "", "", "", "all")
         pending = [x for d in board["day_list"] for x in d["items"]]
         for x in pending:

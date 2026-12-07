@@ -1390,7 +1390,17 @@ def test_manual_issue_and_batch_announcement(env, tmp_path):
     assert "沒有待公告的問題" in page and "只標記已公告（未由 David 發送）" in page and "（未指定群組）" in page
     assert "已在電話中告知" in page
     assert "產生群組公告" not in client.get("/admin/issues?stage=fixed&days=all").text
-    # 已公告的不會再由每天早上的流程產生草稿
+    # 舊版標記已公告時沒留紀錄 → 打開公告頁自動補記（只補一次）
+    for a in bot.db.announcements():
+        if a["status"] == "marked":
+            bot.db.s.update("announcements", a["id"], {"status": "replaced"})   # 模擬舊版：沒有紀錄
+    client.get("/admin/announcements")
+    rec = [a for a in bot.db.announcements() if a["status"] == "marked"]
+    assert rec and all(a["author"] == "（補記）" for a in rec)
+    assert {i for a in rec for i in json.loads(a["issue_ids"])} >= {stock["id"], manual[1]["id"], leave["id"]}
+    client.get("/admin/announcements")
+    assert len([a for a in bot.db.announcements() if a["status"] == "marked"]) == len(rec)
+        # 已公告的不會再由每天早上的流程產生草稿
     pipeline.prepare_announcements(bot.db, bot.llm, bot.s, bot.now(), systems=bot.systems)
     assert not bot.db.drafts()
     # 改回待處理 → 公告標記清掉
