@@ -1245,6 +1245,14 @@ def test_david_sync_tool_checks_git_folders(tmp_path):
     _git(a, "remote", "set-url", "origin", str(remote))
     (ws / "not-git").mkdir()
     assert ds.find_repos(ws) == [a]
+    deep = ws / "福氣科技" / "hokiya" / "pharma-journal"                # 放在更深的資料夾也找得到
+    deep.mkdir(parents=True)
+    _git(deep, "init", "-q")
+    (deep / "node_modules" / "x").mkdir(parents=True)                # 不會進去 repo 裡面找
+    _git(deep / "node_modules" / "x", "init", "-q")
+    assert ds.find_repos(ws) == [a, deep]
+    import shutil
+    shutil.rmtree(ws / "福氣科技")
     ok, why = ds.pull_check(a)
     assert ok and "已是最新" in why
     # 遠端有新 commit → 可以 pull

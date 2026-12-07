@@ -85,16 +85,50 @@ def get_token(project):
 
 
 # ---------------------------------------------------------------- 資料夾
-def find_repos(base: Path):
+SKIP_DIRS = {"node_modules", "vendor", "venv", ".venv", "__pycache__", "storage", "dist", "build", "Library"}
+
+
+def find_repos(base: Path, max_depth: int = 5):
+    """找出 base 底下所有 git 資料夾（最多往下 max_depth 層；找到 repo 就不再往裡面找）。"""
     if not base.is_dir():
         sys.exit(f"❌ 找不到資料夾：{base}")
     repos = []
-    for d in sorted(base.iterdir()):
-        if (d / ".git").exists():
-            repos.append(d)
-        elif d.is_dir() and not d.name.startswith("."):
-            repos += [x for x in sorted(d.iterdir()) if (x / ".git").exists()]
+
+    def walk(d: Path, depth: int):
+        try:
+            children = sorted(d.iterdir())
+        except (PermissionError, OSError):
+            return
+        for x in children:
+            if not x.is_dir() or x.is_symlink() or x.name.startswith(".") or x.name in SKIP_DIRS:
+                continue
+            if (x / ".git").exists():
+                repos.append(x)
+            elif depth < max_depth:
+                walk(x, depth + 1)
+
+    if (base / ".git").exists():
+        return [base]
+    walk(base, 1)
     return repos
+
+
+def explain_empty(base: Path):
+    """找不到任何 git 資料夾時，列出看到的內容，方便判斷原因。"""
+    print("沒有找到任何 git 資料夾（含 .git 的資料夾）。這個資料夾裡看到的是：")
+    try:
+        items = sorted(base.iterdir())
+    except OSError as e:
+        print(f"  （無法讀取：{e}）")
+        return
+    for x in items[:30]:
+        kind = "📁" if x.is_dir() else "📄"
+        print(f"  {kind} {x.name}")
+    if not items:
+        print("  （空的）")
+    print("\n可能原因：① 系統資料夾在更深的地方 → 用 --dir 指定，例如 --dir ~/\"workspace office\"/福氣科技"
+          "\n          ② 搬家時沒有帶到隱藏的 .git 資料夾（例如用 Finder 複製）→ 這些資料夾要重新 git clone"
+          "\n          ③ macOS 沒給終端機讀取權限 → 系統設定 → 隱私權與安全性 → 完整磁碟取用權限 → 打開「終端機」")
 
 
 def repo_slug(repo):
@@ -158,6 +192,9 @@ def main():
     by_repo = {(s.get("repo") or "").lower(): s for s in systems if s.get("repo")}
     today = dt.date.today().isoformat()
     print(f"📂 {base}：找到 {len(repos)} 個 git 資料夾；David 有 {len(systems)} 套系統\n")
+    if not repos:
+        explain_empty(base)
+        return
 
     if args.check:
         ok_n = 0
