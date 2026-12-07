@@ -1123,6 +1123,36 @@ def set_issue_system(db: DB, issue_id: int, system_id: str, now: datetime) -> bo
     return True
 
 
+def make_manual(db: DB, issue_id: int, now: datetime, author: str = "") -> bool:
+    """群組收集來的問題改為「手動新增」：回饋從原本的單位移出（group_id 清空、原單位記在 orig_group_id），
+    單位報表改列在「手動新增（未指定單位）」，也不再為原單位產生公告。可以用 unmake_manual 改回。"""
+    i = db.issue(issue_id)
+    if not i:
+        return False
+    moved = []
+    for f in db.issue_feedback(issue_id):
+        if f.get("group_id"):
+            db.s.update("feedback", f["id"], {"orig_group_id": f["group_id"], "group_id": ""})
+            moved.append(db.group_label(f["group_id"]))
+    db.update_issue(issue_id, now, manual=1, created_by=i.get("created_by") or author, manual_from_group=1)
+    db.add_issue_note(issue_id, author or "管理者",
+                      "改為手動新增" + (f"（原本來自：{'、'.join(dict.fromkeys(moved))}）" if moved else ""), now)
+    return True
+
+
+def unmake_manual(db: DB, issue_id: int, now: datetime, author: str = "") -> bool:
+    """改回群組提出：還原 make_manual 移出的回饋。"""
+    i = db.issue(issue_id)
+    if not i or not i.get("manual_from_group"):
+        return False
+    for f in db.issue_feedback(issue_id):
+        if not f.get("group_id") and f.get("orig_group_id"):
+            db.s.update("feedback", f["id"], {"group_id": f["orig_group_id"], "orig_group_id": None})
+    db.update_issue(issue_id, now, manual=0, manual_from_group=0)
+    db.add_issue_note(issue_id, author or "管理者", "改回群組提出的問題", now)
+    return True
+
+
 def reopen_issue(db: DB, issue_id: int, now: datetime) -> bool:
     i = db.issue(issue_id)
     if not i:

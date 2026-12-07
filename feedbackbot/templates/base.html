@@ -79,6 +79,7 @@ a.primary:hover { text-decoration: none; opacity: .9; }
 .seg a { padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; color: var(--text-2); }
 .seg a.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
 .grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+.grid2 > * { min-width: 0; }
 @media (max-width: 800px) { .grid2 { grid-template-columns: 1fr; } }
 .msg { white-space: pre-wrap; word-break: break-word; }
 .quote { border-left: 3px solid var(--border); padding-left: 10px; color: var(--text-2); }

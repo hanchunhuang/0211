@@ -38,7 +38,9 @@
     <h2>各單位的回饋</h2>
     {% for gid, items in by_group.items() %}
     <div class="card" style="margin-bottom:10px">
-      <strong><a href="/admin/groups/{{ gid }}">{{ label(gid) }}</a></strong> <span class="sub">{{ items | length }} 筆</span>
+      {% if gid %}<strong><a href="/admin/groups/{{ gid }}">{{ label(gid) }}</a></strong>{% else %}<strong>手動新增</strong>
+        {% set orig = items | map(attribute='orig_group_id') | select | unique | list %}{% if orig %}<span class="sub">（原本來自 {% for g in orig %}{{ label(g) }}{{ '、' if not loop.last }}{% endfor %}）</span>{% endif %}{% endif %}
+      <span class="sub">{{ items | length }} 筆</span>
       {% set recent = items | reverse | list %}
       {% for f in recent[:3] %}{{ fb(f) }}{% endfor %}
       {% if recent | length > 3 %}<details style="margin-top:8px"><summary class="sub">顯示其餘 {{ recent | length - 3 }} 筆</summary>
@@ -154,6 +156,19 @@
         <button>改系統</button>
       </form>
       <p class="sub" style="margin:6px 0 0">AI 判斷錯時可改（也可以在「編輯問題」裡改）。</p>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <strong>提出來源</strong>
+      {% if i.manual_from_group %}
+        <p class="sub" style="margin:6px 0">已改為手動新增：單位報表列在「手動新增（未指定單位）」，不會再為原本的群組產生公告。</p>
+        <form method="post" action="/admin/issues/{{ i.id }}/manual"><input type="hidden" name="action" value="off"><button>↩ 改回群組提出</button></form>
+      {% elif i.manual %}
+        <p class="sub" style="margin:6px 0 0">手動新增的問題{% if i.created_by %}（{{ i.created_by }}）{% endif %}。</p>
+      {% else %}
+        <p class="sub" style="margin:6px 0">從群組收集的問題。如果其實是內部提出的，可以改為手動新增（從原本的單位移出）。</p>
+        <form method="post" action="/admin/issues/{{ i.id }}/manual" onsubmit="return confirm('改為手動新增？單位報表會改列在「手動新增（未指定單位）」，也不會再為原本的群組產生公告。之後可以改回。')">
+          <input type="hidden" name="action" value="on"><button>改為手動新增</button></form>
+      {% endif %}
     </div>
     <div class="card" style="margin-top:12px">
       <strong>公告紀錄</strong>

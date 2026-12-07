@@ -1340,9 +1340,22 @@ def test_manual_issue_and_batch_announcement(env, tmp_path):
     # 單位報表：手動新增的問題也列入（沒指定單位的另列「手動新增」；有指定單位的列在該單位、標示手動新增）
     rep = client.get("/admin/unit-report?period=month&date=2026-12").text
     assert "手動新增（未指定單位）" in rep and "登入頁太慢" in rep and "請假單沒有通知" in rep and "➕ 手動新增" in rep
+    # 群組收集來的問題改為手動新增（從原單位移出）→ 單位報表改列在手動新增；可改回
+    page = client.get(f"/admin/issues/{stock['id']}").text
+    assert "改為手動新增" in page
+    client.post(f"/admin/issues/{stock['id']}/manual", data={"action": "on"}, headers=origin)
+    assert bot.db.issue_groups(stock["id"]) == [] and bot.db.issue(stock["id"])["manual"]
+    assert pipeline.announcement_groups(bot.db, stock["id"]) == []
+    page = client.get(f"/admin/issues/{stock['id']}").text
+    assert "改回群組提出" in page and "原本來自" in page
+    from feedbackbot.admin import build_unit_report
+    r0 = build_unit_report(bot.db, bot.systems, bot.now(), "month", "2026-11")
+    gb = next((u for u in r0["units"] if u["id"] == GB), None)
+    assert not gb or not any(x["issue_id"] == stock["id"] for x in gb["asked"])
+    client.post(f"/admin/issues/{stock['id']}/manual", data={"action": "off"}, headers=origin)
+    assert bot.db.issue_groups(stock["id"]) == [GB] and not bot.db.issue(stock["id"])["manual"]
     # 不收集的群組：列在最後、標記不統計，不算進總數
     bot.db.set_group_mode(GB, "off")
-    from feedbackbot.admin import build_unit_report
     r1 = build_unit_report(bot.db, bot.systems, bot.now(), "month", "2026-11")
     assert r1["units"][-1]["id"] == GB and r1["units"][-1]["excluded"]
     assert r1["total_asked"] == sum(len(u["asked"]) for u in r1["units"] if u["id"] != GB)

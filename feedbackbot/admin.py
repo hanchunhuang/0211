@@ -633,6 +633,19 @@ def build_router(get_bot: Callable) -> APIRouter:
             return back(f"/admin/issues/{made[0]}")
         return back(_safe_next(next) if next else "/admin/issues")
 
+    @r.post("/issues/{iid}/manual")
+    def issue_manual(request: Request, iid: int, action: str = Form("on")):
+        """把群組收集來的問題改為「手動新增」（從原本的單位移出），或改回群組提出。"""
+        bot = get_bot()
+        if not bot.db.issue(iid):
+            raise HTTPException(404)
+        author = unquote(request.cookies.get("fbot_author", "")) or "管理者"
+        if action == "off":
+            pipeline.unmake_manual(bot.db, iid, bot.now(), author)
+        else:
+            pipeline.make_manual(bot.db, iid, bot.now(), author)
+        return back(f"/admin/issues/{iid}")
+
     @r.post("/issues/bulk")
     def issues_bulk(ids: list[int] = Form([]), action: str = Form(...), next: str = Form("")):
         """問題頁勾選多個問題，一次標記「不處理」或「處理中」。"""
@@ -812,7 +825,8 @@ class Snapshot:
         self._issue_groups: dict[int, set[str]] = {}
         for f in self.feedback:
             if f.get("issue_id"):
-                self._issue_groups.setdefault(f["issue_id"], set()).add(f["group_id"])
+                if f.get("group_id"):
+                    self._issue_groups.setdefault(f["issue_id"], set()).add(f["group_id"])
 
     def issue_groups(self, iid: int) -> list[str]:
         return sorted(self._issue_groups.get(iid, set()))

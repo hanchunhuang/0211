@@ -263,7 +263,7 @@ class DB:
         self.s.update("feedback", feedback_id, {"issue_id": int(issue_id), "system_id": target.get("system_id")})
 
     def issue_groups(self, issue_id: int) -> list[str]:
-        return sorted({f["group_id"] for f in self.issue_feedback(issue_id)})
+        return sorted({f["group_id"] for f in self.issue_feedback(issue_id) if f.get("group_id")})   # 空白＝已改為手動新增
 
     def issue_feedback(self, issue_id: int) -> list[dict]:
         return sorted(self.s.find("feedback", [("issue_id", "==", int(issue_id))]), key=lambda f: f["id"])
