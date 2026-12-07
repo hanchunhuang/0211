@@ -604,6 +604,34 @@ def build_router(get_bot: Callable) -> APIRouter:
         pipeline.announce_issue(bot.db, bot.llm, bot.systems, iid, bot.now())
         return back(_safe_next(next) if next else f"/admin/issues/{iid}")
 
+    @r.post("/issues/new")
+    def issue_new(request: Request, systems: list[str] = Form([]), title: str = Form(...), detail: str = Form(""),
+                  kind: str = Form("bug"), group: str = Form(""), next: str = Form("")):
+        """手動新增要處理的問題（可勾選多個系統，每個系統一個問題；可指定提出的單位）。"""
+        bot = get_bot()
+        title = title.strip()[:200]
+        sids = [x for x in systems if bot.systems.valid(x)]
+        if not title or not sids or kind not in KIND_ZH:
+            raise HTTPException(400, "請輸入問題並勾選系統")
+        if group and not bot.db.group(group):
+            raise HTTPException(400, "單位不正確")
+        now = bot.now()
+        author = unquote(request.cookies.get("fbot_author", "")) or "管理者"
+        made = []
+        for sid in sids:
+            iid = bot.db.create_issue(title, kind, detail.strip(), None, now, sid)
+            bot.db.update_issue(iid, now, manual=1, created_by=author)
+            if group:
+                fid = bot.db.add_feedback(group_id=group, message_ids=[], reporter=author, kind=kind, title=title,
+                                          detail=detail.strip() or title, severity=None,
+                                          digest_date=now.strftime("%Y-%m-%d"), now=now, system_id=sid)
+                bot.db.link_feedback(fid, iid)
+            bot.db.add_issue_note(iid, author, "手動新增的問題", now)
+            made.append(iid)
+        if len(made) == 1 and not next:
+            return back(f"/admin/issues/{made[0]}")
+        return back(_safe_next(next) if next else "/admin/issues")
+
     @r.post("/issues/bulk")
     def issues_bulk(ids: list[int] = Form([]), action: str = Form(...), next: str = Form("")):
         """問題頁勾選多個問題，一次標記「不處理」或「處理中」。"""
@@ -637,7 +665,42 @@ def build_router(get_bot: Callable) -> APIRouter:
         bot = get_bot()
         db = bot.db
         pipeline.dedupe_drafts(db, bot.now())
-        return render(request, "announcements.html", rows=db.announcements()[:200], label=db.group_label)
+        board = issue_board(db, bot.systems, bot.now(), "fixed", "", "", "", "all")
+        pending = [x for d in board["day_list"] for x in d["items"]]
+        return render(request, "announcements.html", rows=db.announcements()[:200], label=db.group_label,
+                      pending=pending, features=pipeline.pending_features(db, bot.now()))
+
+    @r.post("/announcements/compose", response_class=HTMLResponse)
+    def announcements_compose(request: Request, ids: list[int] = Form([]), features: list[str] = Form([]),
+                              action: str = Form("compose")):
+        """公告頁勾選多個待公告問題／新功能：整理成一則公告，或直接整批標記已公告。"""
+        bot = get_bot()
+        if not ids and not features:
+            return back("/admin/announcements")
+        if action == "mark":
+            pipeline.mark_announced(bot.db, ids, features, bot.now())
+            return back("/admin/announcements")
+        text = pipeline.compose_announcement(bot.db, bot.systems, ids, features)
+        picked = set(pipeline.default_announce_groups(bot.db, ids, features))
+        groups = [g for g in bot.db.groups(active_only=True) if not g.get("excluded") and not g.get("summary_only")]
+        groups.sort(key=lambda g: (g["id"] not in picked, bot.db.group_label(g["id"])))
+        return render(request, "announce_compose.html", text=text, ids=ids, features=features, picked=picked,
+                      groups=groups, label=bot.db.group_label,
+                      issues=[i for i in (bot.db.issue(x) for x in ids) if i],
+                      feats=pipeline.pending_features_by_key(bot.db, features))
+
+    @r.post("/announcements/send-batch")
+    def announcements_send_batch(text: str = Form(""), groups: list[str] = Form([]), ids: list[int] = Form([]),
+                                 features: list[str] = Form([]), action: str = Form("send")):
+        bot = get_bot()
+        if action == "mark":
+            pipeline.mark_announced(bot.db, ids, features, bot.now())
+        else:
+            if not text.strip() or not groups:
+                raise HTTPException(400, "請輸入公告內容並勾選至少一個群組")
+            valid = {g["id"] for g in bot.db.groups(active_only=True)}
+            pipeline.send_combined(bot.db, bot.line, bot.now(), [g for g in groups if g in valid], text.strip(), ids, features)
+        return back("/admin/announcements")
 
     @r.post("/announcements/{aid}/text")
     def announcement_text(aid: int, text: str = Form(...), next: str = Form("")):
@@ -938,7 +1001,12 @@ def issue_board(db, systems, now: datetime, stage: str, kind: str, group: str, s
         if r["status"] == "wontfix":
             r["stage"] = "wontfix"
         elif r["status"] == "resolved":
-            r["stage"] = "announced" if eligible <= handled else "fixed"
+            if r.get("announced_at"):                 # 公告頁整批標記「已公告」
+                r["stage"] = "announced"
+            elif r.get("manual") and not eligible:    # 手動新增、沒有相關群組：等公告頁整批公告
+                r["stage"] = "fixed"
+            else:
+                r["stage"] = "announced" if eligible <= handled else "fixed"
         elif r["status"] == "in_progress":
             r["stage"] = "doing"
         else:

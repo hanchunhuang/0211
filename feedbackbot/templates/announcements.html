@@ -2,6 +2,45 @@
 {% block title %}公告｜回饋後台{% endblock %}
 {% block body %}
 <h1>公告</h1>
+<style>
+.pick { padding: 0; }
+.pick .it { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border-bottom: 1px solid var(--grid); }
+.pick .it:last-child { border-bottom: 0; }
+.pick .it input { flex: none; margin-top: 4px; width: 18px; height: 18px; }
+.pick .it .main { flex: 1; min-width: 0; word-break: break-word; }
+.pick h3 { margin: 0; padding: 8px 12px; font-size: 14px; background: var(--bg); border-bottom: 1px solid var(--grid); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pick h3 label { font-weight: normal; font-size: 13px; color: var(--text-2); display: inline-flex; gap: 4px; align-items: center; }
+.batchbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0 18px; }
+</style>
+<h2 style="font-size:17px;margin:8px 0 4px">整理公告</h2>
+<p class="sub" style="margin:0 0 8px">勾選已處理完的問題、新功能 → 「📝 整理成一則公告」（可修改文字、選擇要發的群組）→ 發送後自動標記已公告。
+  已經用其他方式公告過的，勾選後按「✅ 標記已公告」。</p>
+<form method="post" action="/admin/announcements/compose" id="batch">
+<div class="card pick">
+  <h3>✅ 待公告的問題 <span class="sub">{{ pending | length }} 題</span>
+    {% if pending %}<label><input type="checkbox" onclick="document.querySelectorAll('#batch [name=ids]').forEach(c=>c.checked=this.checked)">全選</label>{% endif %}</h3>
+  {% for i in pending %}
+  <label class="it"><input type="checkbox" name="ids" value="{{ i.id }}">
+    <span class="main"><b>#{{ i.id }} {{ i.title }}</b> <span class="sub">{{ sysname(i.system_id) | shortname }}{% if i.groups %}・{{ i.groups | join('、') }}{% elif i.manual %}・手動新增{% endif %}</span>
+      <div class="sub">怎麼改的：{{ i.resolution_note or '（沒有寫）' }}{% if i.resolution_location %}・📍 {{ i.resolution_location }}{% endif %}</div>
+      {% if i.drafts %}<div class="sub">已有 {{ i.drafts | length }} 則待發草稿（在下方）</div>{% endif %}</span></label>
+  {% else %}<div class="empty" style="padding:12px">沒有待公告的問題。</div>{% endfor %}
+</div>
+<div class="card pick" style="margin-top:10px">
+  <h3>✨ 新功能（不是群組提出的問題）<span class="sub">{{ features | length }} 項，來自「每日更新」</span>
+    {% if features %}<label><input type="checkbox" onclick="document.querySelectorAll('#batch [name=features]').forEach(c=>c.checked=this.checked)">全選</label>{% endif %}</h3>
+  {% for f in features %}
+  <label class="it"><input type="checkbox" name="features" value="{{ f.key }}">
+    <span class="main"><b>{{ f.title }}</b> <span class="sub">{{ sysname(f.system_id) | shortname }}・{{ f.date }}{% if f.by %}・👤 {{ f.by }}{% endif %}</span>
+      {% if f.how or f.where %}<div class="sub">{{ f.how }}{% if f.where %}・📍 {{ f.where }}{% endif %}</div>{% endif %}</span></label>
+  {% else %}<div class="empty" style="padding:12px">沒有待公告的新功能。</div>{% endfor %}
+</div>
+<div class="batchbar">
+  <button class="primary" name="action" value="compose">📝 整理成一則公告</button>
+  <button name="action" value="mark" onclick="return confirm('勾選的問題與新功能都標記為「已公告」（不會發送任何訊息）。確定？')">✅ 標記已公告</button>
+</div>
+</form>
+<h2 style="font-size:17px;margin:8px 0 8px">公告草稿與紀錄</h2>
 {% set zh = {'draft': '草稿', 'sent': '已發送', 'skipped': '已略過（不再提醒）', 'replaced': '已被新草稿取代', 'failed': '發送失敗'} %}
 {% for a in rows %}
 <div class="card" style="margin-bottom:12px">

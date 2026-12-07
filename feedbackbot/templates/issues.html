@@ -72,6 +72,25 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
     {% for k, v in KIND_ZH.items() %}<option value="{{ k }}" {{ 'selected' if kind == k }}>{{ v }}</option>{% endfor %}</select>
   <button>篩選</button>
 </form>
+<details class="card newissue" id="new" style="margin-bottom:10px;padding:10px 14px">
+  <summary><b>➕ 新增問題</b> <span class="sub">勾選系統、輸入問題，列為要處理的問題</span></summary>
+  <form method="post" action="/admin/issues/new" style="margin-top:8px">
+    <input type="hidden" name="next" value="/admin/issues?stage=todo&days=all">
+    <div class="sub">系統（可多選，每個系統各建一個問題）</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px 14px;margin:4px 0 8px">
+      {% for sid, sname in sys_options %}<label style="display:inline-flex;gap:4px;align-items:center;white-space:nowrap"><input type="checkbox" name="systems" value="{{ sid }}">{{ sname | shortname }}</label>{% endfor %}
+    </div>
+    <input type="text" name="title" required maxlength="200" placeholder="問題（一句話，例如：排班表無法匯出 Excel）" aria-label="問題" style="width:100%">
+    <textarea name="detail" placeholder="說明（選填：怎麼發生、誰提出、截圖在哪裡）" aria-label="說明" style="min-height:70px;margin-top:6px"></textarea>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+      <select name="kind" aria-label="類型">{% for k, v in KIND_ZH.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+      <select name="group" aria-label="提出的單位"><option value="">提出的單位（選填）</option>
+        {% for g in groups %}<option value="{{ g.id }}">{{ label(g.id) }}</option>{% endfor %}</select>
+      <button class="primary" onclick="if(!this.form.querySelector('[name=systems]:checked')){alert('請至少勾選一個系統');return false}">新增</button>
+    </div>
+    <p class="sub" style="margin:6px 0 0">有選單位的話，處理完會像群組提出的問題一樣，可以為該單位產生公告；沒選單位的，處理完到「<a href="/admin/announcements">公告</a>」整批公告。</p>
+  </form>
+</details>
 {% if checked %}<div class="card" style="margin-bottom:10px;border-color:var(--good)">✅ 問題檢查報告已套用：判斷已解決的問題已標記完成（在「待公告」可以產生公告），其他問題下方顯示 🔍 檢查結果。</div>{% endif %}
 <div class="sub" style="margin-bottom:8px">🔄 想知道哪些問題已經被最新程式解掉？到「<a href="/admin/daily">每日更新</a>」看比對結果（在 Mac 執行 <code>david_sync.py</code>）。</div>
 <p class="sub" style="margin:0">流程：<b>待處理</b> →（📋 複製給 Claude 修改）→ <b>✅ 回報處理結果</b> → <b>待公告</b> → 📣 產生公告、發送到群組 → <b>已完成</b>。不需要處理的，勾選後按下方「🚫 勾選的都不處理」。</p>

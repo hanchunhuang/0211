@@ -63,7 +63,7 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 | `groups` | id＝LINE groupId；`name`（LINE 群組名）、`company`（中心名稱，未設定時＝群組名）、`center_set`、`systems`（使用的系統）、`excluded`（不收集）、`summary_only`（只歸納不發公告）、`active`、`msg_count`、`last_msg_at` |
 | `messages` | 流水號 id；`group_id`、`display_name`、`kind`（text／image／file）、`text`、`image_ref`、`created_at`、`processed` |
 | `feedback` | 從訊息萃取的回饋；`group_id`、`issue_id`、`system_id`、`kind`、`title`、`detail`、`reporter`、`asked_at`（實際提問時間，報表用）、`digest_date` |
-| `issues` | 問題；`system_id`、`status`（open 待處理／collected 已歸納／analyzed／in_progress 處理中／resolved／wontfix／merged）、`status_changed_at`、`resolution_note`（怎麼改的）、`resolution_location`（在哪裡）、`resolved_at`、`notes`（協作備註 JSON）、`code_check`（最新程式檢查結果 JSON）、`merged_into` |
+| `issues` | 問題；`manual`（手動新增）、`announced_at`（整批標記已公告）、`fixed_by`／`fixed_on`、`system_id`、`status`（open 待處理／collected 已歸納／analyzed／in_progress 處理中／resolved／wontfix／merged）、`status_changed_at`、`resolution_note`（怎麼改的）、`resolution_location`（在哪裡）、`resolved_at`、`notes`（協作備註 JSON）、`code_check`（最新程式檢查結果 JSON）、`merged_into` |
 | `announcements` | 公告草稿；`status`：draft／sent／skipped（管理者略過＝不再提醒）／replaced（重複草稿自動作廢）／failed。已有待發草稿的問題不會再產生新草稿（`pending_issue_ids`）；`pipeline.dedupe_drafts` 每個群組只留涵蓋最多問題的草稿（開問題頁、公告頁、略過、發送前都會執行） |
 | `changes` | 系統修改紀錄（修改回報、更新報告、手動完成、每日更新 `kind: daily`） |
 | `daily_updates` | 每日更新：id＝`{日期}_{系統}`；`range`（commit 範圍）、`version`、`resolved`／`partial`／`features`／`others`（清單）、`no_update`、`runs`。同一天跑多次會合併 |
@@ -97,6 +97,15 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 📋 複製給 Claude（`pipeline.fix_prompt`，含修改回報範本）、✅ 回報處理結果（怎麼改的／在哪裡）、🔧 處理中、🚫 不處理、
 📣 產生群組公告（`/admin/issues/{id}/announce`，會用 Claude）、草稿直接 📤 發送到群組／略過。
 這些表單都帶 `next`（經 `_safe_next` 只允許 `/admin` 開頭）讓動作後回到列表。
+上方「➕ 新增問題」（`/admin/issues/new`）：勾選系統（每個系統各建一個問題，`manual=1`）、可選提出的單位（有選才會建一筆 feedback 連到該群組）。
+手動新增且沒有單位的問題完成後停在「待公告」，等公告頁整批公告。
+
+### 公告頁（`announcements.html`）
+
+上方「整理公告」：勾選待公告的問題（同問題頁的 fixed 階段）與「新功能」（`pipeline.pending_features`：每日更新記錄、還沒公告的，
+`daily_updates.announced_features` 記已公告的標題）→ `/admin/announcements/compose` 用範本組成一則公告（`compose_announcement`，不用 AI）、
+選群組（預設：提出問題的群組＋使用該系統的群組）→ `/admin/announcements/send-batch` 發送（`send_combined`）；或直接「標記已公告」（`mark_announced`）。
+已公告的問題記 `announced_at`：階段算「已完成」、不再產生草稿、相關待發草稿作廢；`reopen_issue` 會清掉。下方是原本的草稿與紀錄。
 
 ## 每日更新（主要流程：`tools/david_sync.py` → `/sync/*` → `pipeline.apply_daily_report`）
 

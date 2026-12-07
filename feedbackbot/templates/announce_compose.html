@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}整理公告｜回饋後台{% endblock %}
+{% block body %}
+<h1>整理公告</h1>
+<p class="sub" style="margin-top:-4px">包含 {{ issues | length }} 個問題、{{ feats | length }} 項新功能。文字可以直接修改；同一則公告會發到勾選的每個群組。</p>
+<form method="post" action="/admin/announcements/send-batch" class="card">
+  {% for x in ids %}<input type="hidden" name="ids" value="{{ x }}">{% endfor %}
+  {% for x in features %}<input type="hidden" name="features" value="{{ x }}">{% endfor %}
+  <textarea name="text" required style="min-height:300px" aria-label="公告文字">{{ text }}</textarea>
+  <div style="margin:10px 0 4px"><b>發送到哪些群組</b> <span class="sub">（預設勾選：提出這些問題的群組，以及有使用相關系統的群組）</span></div>
+  <div style="display:flex;flex-wrap:wrap;gap:4px 14px">
+    {% for g in groups %}<label style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="groups" value="{{ g.id }}" {{ 'checked' if g.id in picked }}>{{ label(g.id) }}</label>
+    {% else %}<span class="sub">沒有可以發送的群組。</span>{% endfor %}
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+    <button class="primary" name="action" value="send" onclick="if(!this.form.querySelector('[name=groups]:checked')){alert('請勾選至少一個群組');return false}return confirm('發送到勾選的群組，並把這些問題與新功能標記為已公告？')">📤 發送到勾選的群組</button>
+    <button name="action" value="mark" formnovalidate onclick="return confirm('不發送，只把這些問題與新功能標記為已公告？')">✅ 不發送，只標記已公告</button>
+    <a href="/admin/announcements" style="align-self:center">取消</a>
+  </div>
+  <p class="sub" style="margin:8px 0 0">LINE 推播會依群組人數扣免費則數。也可以複製上面的文字自行貼到群組，再按「只標記已公告」。</p>
+</form>
+{% endblock %}

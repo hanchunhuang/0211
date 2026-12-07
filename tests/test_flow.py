@@ -1299,6 +1299,77 @@ def test_team_download_and_multi_system_upload(env, tmp_path):
     assert "還不能套用" in bad
 
 
+def test_manual_issue_and_batch_announcement(env, tmp_path):
+    """手動新增問題（勾選系統）；公告頁勾選多個待公告問題＋新功能 → 整理成一則公告發送，或整批標記已公告。"""
+    from feedbackbot.systems import Systems
+    bot, line, client = env
+    (tmp_path / "systems.json").write_text(json.dumps([
+        {"id": "daycare", "name": "日照系統", "repo": "hokiya/daycare"},
+        {"id": "pharma", "name": "藥師雜誌", "repo": "hokiya/pharma"},
+    ], ensure_ascii=False), encoding="utf-8")
+    bot.s.systems_file = str(tmp_path / "systems.json")
+    bot.systems = Systems.from_settings(bot.s)
+    bot.llm.system_for = {"匯出": "daycare", "庫存": "daycare"}
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"), text_ev(GB, "U2", "可以加庫存提醒嗎"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    bot.now = lambda: datetime(2026, 12, 7, 9, 0, tzinfo=TZ)
+    export, stock = issue_by_title(bot, "匯出缺出貨日期"), issue_by_title(bot, "低庫存提醒")
+    bot.s.admin_web_password = "pw"
+    origin = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=origin)
+    # 手動新增：勾兩個系統 → 兩個問題
+    assert "➕ 新增問題" in client.get("/admin/issues").text
+    assert client.post("/admin/issues/new", data={"title": "x", "systems": []}, headers=origin).status_code == 400
+    r = client.post("/admin/issues/new", data={"title": "登入頁太慢", "detail": "早上很慢", "kind": "bug",
+                                               "systems": ["daycare", "pharma"], "next": "/admin/issues"},
+                    headers=origin, follow_redirects=False)
+    assert r.status_code == 303
+    manual = [i for i in bot.db.all_issues() if i["title"] == "登入頁太慢"]
+    assert sorted(i["system_id"] for i in manual) == ["daycare", "pharma"] and all(i["manual"] for i in manual)
+    assert "登入頁太慢" in client.get("/admin/issues?stage=todo&days=all").text
+    client.post("/admin/issues/new", data={"title": "請假單沒有通知", "systems": ["daycare"], "group": GA}, headers=origin)
+    leave = issue_by_title(bot, "請假單沒有通知")
+    assert bot.db.issue_groups(leave["id"]) == [GA]
+    # 都處理完
+    for i in manual + [export, stock, leave]:
+        pipeline.resolve_issue(bot.db, i["id"], f"修好了 {i['title']}", "首頁", bot.now())
+    bot.db.set_daily("2026-12-06", "daycare", {"features": [{"title": "排班表可匯出 Excel", "how": "可匯出", "where": "排班 → 匯出",
+                                                             "commits": []}], "resolved": [], "partial": [], "others": []})
+    page = client.get("/admin/announcements").text
+    for t in ("登入頁太慢", "匯出缺出貨日期", "低庫存提醒", "排班表可匯出 Excel", "整理成一則公告"):
+        assert t in page
+    fkey = "2026-12-06|daycare|排班表可匯出 Excel"
+    # 整理成一則公告
+    page = client.post("/admin/announcements/compose", data={"ids": [export["id"], manual[0]["id"]], "features": [fkey],
+                                                             "action": "compose"}, headers=origin).text
+    assert "已修正" in page and "新功能" in page and "排班表可匯出 Excel" in page and f'value="{GA}" checked' in page
+    text = "各位好：匯出已修好、新增排班匯出"
+    r = client.post("/admin/announcements/send-batch", data={"text": text, "groups": [GA, GB],
+                    "ids": [export["id"], manual[0]["id"]], "features": [fkey], "action": "send"},
+                    headers=origin, follow_redirects=False)
+    assert r.status_code == 303
+    assert [x for x in line.pushes if x[1] == text] and {x[0] for x in line.pushes if x[1] == text} == {GA, GB}
+    assert bot.db.issue(export["id"])["announced_at"] and bot.db.issue(manual[0]["id"])["announced_at"]
+    page = client.get("/admin/announcements").text
+    assert "排班表可匯出 Excel" not in page.split("公告草稿與紀錄")[0]
+    assert f"#{export['id']} 匯出缺出貨日期" not in page.split("公告草稿與紀錄")[0]
+    # 每日更新再跑一次也不會把已公告的新功能找回來
+    assert "排班表可匯出 Excel" in client.get("/admin/daily?month=2026-12").text
+    # 整批標記已公告（不發送）
+    n = len(line.pushes)
+    client.post("/admin/announcements/compose", data={"ids": [stock["id"], manual[1]["id"], leave["id"]], "action": "mark"},
+                headers=origin)
+    assert len(line.pushes) == n
+    assert "沒有待公告的問題" in client.get("/admin/announcements").text
+    assert "產生群組公告" not in client.get("/admin/issues?stage=fixed&days=all").text
+    # 已公告的不會再由每天早上的流程產生草稿
+    pipeline.prepare_announcements(bot.db, bot.llm, bot.s, bot.now(), systems=bot.systems)
+    assert not bot.db.drafts()
+    # 改回待處理 → 公告標記清掉
+    pipeline.reopen_issue(bot.db, stock["id"], bot.now())
+    assert not bot.db.issue(stock["id"]).get("announced_at")
+
+
 def test_david_sync_tool_checks_git_folders(tmp_path):
     """Mac 工具：找出系統資料夾、從 origin 判斷 Bitbucket 位置、檢查能不能 git pull、抽出報告。"""
     import importlib.util

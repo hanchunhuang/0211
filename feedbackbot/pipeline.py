@@ -12,7 +12,7 @@ import re
 import logging
 import threading
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .config import Settings
@@ -1060,6 +1060,7 @@ def apply_daily_report(db: DB, systems: Systems, md: str, now: datetime, author:
         "others": merge("others", rep.others, lambda x: x["title"]),
         "no_update": bool(old.get("no_update", True)) and res.no_update,
         "runs": int(old.get("runs") or 0) + 1, "updated_at": now.isoformat(), "author": author,
+        "announced_features": old.get("announced_features") or [],
     })
     if resolved_rows or rep.features or rep.others:
         db.add_change({
@@ -1128,7 +1129,7 @@ def reopen_issue(db: DB, issue_id: int, now: datetime) -> bool:
         return False
     db.update_issue(issue_id, now, status="analyzed" if i["analysis"] else "open", resolution_note=None,
                     resolution_location=None, resolved_at=None, fix_commits=None, auto_resolved=0,
-                    fixed_by=None, fixed_on=None)
+                    fixed_by=None, fixed_on=None, announced_at=None)
     return True
 
 
@@ -1268,7 +1269,8 @@ def prepare_announcements(db: DB, llm: LLM, settings: Settings, now: datetime | 
             if g.get("excluded") or g.get("summary_only"):
                 continue  # 「不收集」「只歸納不分析」的群組不發修正公告
             done = db.announced_issue_ids(g["id"]) | db.pending_issue_ids(g["id"])   # 已發送／略過／已有待發草稿
-            todo = [i for i in db.issues_for_group(g["id"]) if i["status"] == "resolved" and i["id"] not in done]
+            todo = [i for i in db.issues_for_group(g["id"])
+                    if i["status"] == "resolved" and not i.get("announced_at") and i["id"] not in done]
             if not todo:
                 continue
             text = llm.announcement(db.group_label(g["id"]), announce_items(todo))
@@ -1339,9 +1341,10 @@ def dedupe_drafts(db: DB, now: datetime) -> list[int]:
     by_group: dict[str, list[dict]] = {}
     for a in db.announcements():
         by_group.setdefault(a["group_id"], []).append(a)
+    announced = {i["id"] for i in db.all_issues() if i.get("announced_at")}   # 已整批標記「已公告」
     voided = []
     for anns in by_group.values():
-        covered = {i for a in anns if a["status"] in ("sent", "skipped") for i in json.loads(a["issue_ids"])}
+        covered = {i for a in anns if a["status"] in ("sent", "skipped") for i in json.loads(a["issue_ids"])} | announced
         pending = [a for a in anns if a["status"] in ("draft", "failed")]
         # 保留涵蓋最多問題的草稿；一樣多時保留最新的
         for a in sorted(pending, key=lambda a: (len(json.loads(a["issue_ids"])), a["id"]), reverse=True):
@@ -1352,6 +1355,119 @@ def dedupe_drafts(db: DB, now: datetime) -> list[int]:
             else:
                 covered |= ids
     return voided
+
+
+# ---------------------------------------------------------------- 整批公告（公告頁「整理公告」）
+
+
+def pending_features(db: DB, now: datetime, days: int = 90) -> list[dict]:
+    """每日更新記錄的新功能（不是群組提出的問題），還沒標記公告的。"""
+    start = (now - timedelta(days=days)).strftime("%Y-%m-%d")
+    end = (now + timedelta(days=1)).strftime("%Y-%m-%d")
+    out = []
+    for d in db.dailies(start, end):
+        done = set(d.get("announced_features") or [])
+        for f in d.get("features") or []:
+            if f["title"] not in done:
+                out.append(dict(f, date=d["date"], system_id=d["system_id"], key=f"{d['date']}|{d['system_id']}|{f['title']}"))
+    return sorted(out, key=lambda f: (f["date"], f["title"]), reverse=True)
+
+
+def _feature_keys(keys: list[str]) -> list[tuple[str, str, str]]:
+    out = []
+    for k in keys:
+        parts = k.split("|", 2)
+        if len(parts) == 3 and re.match(r"^\d{4}-\d{2}-\d{2}$", parts[0]):
+            out.append((parts[0], parts[1], parts[2]))
+    return out
+
+
+def compose_announcement(db: DB, systems: Systems, issue_ids: list[int], feature_keys: list[str]) -> str:
+    """把勾選的已修正問題與新功能整理成一則公告（照範本組字，不用 AI）。"""
+    issues = [i for i in (db.issue(x) for x in issue_ids) if i]
+    feats = pending_features_by_key(db, feature_keys)
+    sids = []
+    for x in [i.get("system_id") or UNKNOWN for i in issues] + [f["system_id"] for f in feats]:
+        if x not in sids:
+            sids.append(x)
+    lines = ["各位夥伴好，系統最近的更新如下："]
+    for sid in sids:
+        fixed = [i for i in issues if (i.get("system_id") or UNKNOWN) == sid]
+        new = [f for f in feats if f["system_id"] == sid]
+        lines += [""] + ([f"【{systems.name(sid)}】"] if len(sids) > 1 else [])
+        if fixed:
+            lines.append("✅ 已修正")
+            for n, i in enumerate(fixed, 1):
+                lines.append(f"{n}. {i.get('resolution_note') or i['title']}")
+                if i.get("resolution_location"):
+                    lines.append(f"   📍 {i['resolution_location']}")
+        if new:
+            lines.append("✨ 新功能")
+            for n, f in enumerate(new, 1):
+                lines.append(f"{n}. {f['title']}" + (f"：{f['how']}" if f.get("how") else ""))
+                if f.get("where"):
+                    lines.append(f"   📍 {f['where']}")
+    lines += ["", "使用上有任何問題，歡迎在群組告訴我們，謝謝！"]
+    return "\n".join(lines)
+
+
+def pending_features_by_key(db: DB, keys: list[str]) -> list[dict]:
+    out = []
+    for date, sid, title in _feature_keys(keys):
+        d = db.daily(date, sid) or {}
+        f = next((x for x in d.get("features") or [] if x["title"] == title), None)
+        if f:
+            out.append(dict(f, date=date, system_id=sid))
+    return out
+
+
+def default_announce_groups(db: DB, issue_ids: list[int], feature_keys: list[str]) -> list[str]:
+    """預設要發送的群組：提出這些問題的群組＋有使用這些新功能所屬系統的群組。"""
+    gids: list[str] = []
+    for iid in issue_ids:
+        gids += [g["id"] for g in announcement_groups(db, iid)]
+    sids = {sid for _, sid, _ in _feature_keys(feature_keys)}
+    if sids:
+        for g in db.groups(active_only=True):
+            if not g.get("excluded") and not g.get("summary_only") and sids & set(g.get("systems") or []):
+                gids.append(g["id"])
+    return list(dict.fromkeys(gids))
+
+
+def mark_announced(db: DB, issue_ids: list[int], feature_keys: list[str], now: datetime) -> None:
+    """整批標記「已公告」：問題不再產生公告草稿（相關的待發草稿作廢）、新功能從待公告清單移除。"""
+    for iid in issue_ids:
+        i = db.issue(iid)
+        if i and i["status"] == "resolved" and not i.get("announced_at"):
+            db.update_issue(iid, now, announced_at=now.isoformat())
+    by_day: dict[tuple[str, str], list[str]] = {}
+    for date, sid, title in _feature_keys(feature_keys):
+        by_day.setdefault((date, sid), []).append(title)
+    for (date, sid), titles in by_day.items():
+        d = db.daily(date, sid)
+        if d:
+            done = list(dict.fromkeys((d.get("announced_features") or []) + titles))
+            db.set_daily(date, sid, {k: v for k, v in d.items() if k not in ("date", "system_id")} | {"announced_features": done})
+    dedupe_drafts(db, now)
+
+
+def send_combined(db: DB, line, now: datetime, group_ids: list[str], text: str, issue_ids: list[int],
+                  feature_keys: list[str]) -> list[tuple[int, str]]:
+    """把整理好的公告發送到勾選的群組，接著把這些問題與新功能標記為已公告。"""
+    ids = [db.add_announcement(gid, now.strftime("%Y-%m-%d"), text, issue_ids, now) for gid in group_ids]
+    results = []
+    for aid in ids:
+        a = db.announcement(aid)
+        try:
+            line.push(a["group_id"], text)
+            db.set_announcement_status(aid, "sent", now)
+            results.append((aid, "已發送"))
+        except Exception as e:  # noqa: BLE001
+            log.exception("push failed")
+            db.set_announcement_status(aid, "failed", now, error=str(e))
+            results.append((aid, f"失敗：{e}"))
+    mark_announced(db, issue_ids, feature_keys, now)
+    return results
 
 
 def announcement_groups(db: DB, issue_id: int) -> list[dict]:
@@ -1367,7 +1483,7 @@ def announcement_groups(db: DB, issue_id: int) -> list[dict]:
 def announce_issue(db: DB, llm: LLM, systems: Systems, issue_id: int, now: datetime) -> list[int]:
     """立即替這個問題產生公告草稿（每個相關群組一則）。已發送、已略過或已有草稿的群組不會重複產生。"""
     i = db.issue(issue_id)
-    if not i or i["status"] != "resolved":
+    if not i or i["status"] != "resolved" or i.get("announced_at"):
         return []
     drafts = []
     for g in announcement_groups(db, issue_id):
