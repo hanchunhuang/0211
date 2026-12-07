@@ -84,7 +84,9 @@ marked（公告頁「只標記已公告」的紀錄：`pipeline.record_marked`�
 `ENABLE_SCHEDULER`（Cloud Run 上為 false，改由 Cloud Scheduler）、`TASK_TOKEN`、`AUTO_PUSH`（預設 false：公告要核准）、
 `CODE_ANALYSIS`、`AUTO_ANALYZE`、`EVALUATION_REPORT`、`REPO_TOKEN_<系統代號>`。正式環境的金鑰都在 Secret Manager。
 
-## 後台頁面（選單順序）
+## 後台頁面
+
+選單順序：每日更新 → 問題 → 公告 → 單位報表 → 統計報表 → 原始訊息 → 單位。各頁說明：
 
 每日更新（登入後的首頁；每天左右兩欄並排「✅ 解決的問題」「✨ 新功能（＋其他修改）」，每項標系統，下方列各系統 git 範圍；
 沒執行／無更新的日子也列出）→ 問題（以日期為主的看板，見下）→ 原始訊息（中心分頁、月份、下載當月 CSV）
