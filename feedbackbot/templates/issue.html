@@ -160,7 +160,7 @@
     <div class="card" style="margin-top:12px">
       <strong>提出來源</strong>
       {% if i.manual_from_group %}
-        <p class="sub" style="margin:6px 0">已改為手動新增：單位報表列在「手動新增（未指定單位）」，不會再為原本的群組產生公告。</p>
+        <p class="sub" style="margin:6px 0">已改為手動新增：問題單位報表列在「手動新增（未指定單位）」，不會再為原本的群組產生公告。</p>
         <form method="post" action="/admin/issues/{{ i.id }}/manual"><input type="hidden" name="action" value="off"><button>↩ 改回群組提出</button></form>
       {% elif i.manual %}
         {% set cur = (by_group.keys() | select | list) %}
@@ -171,10 +171,10 @@
           <select name="group" aria-label="提出的單位"><option value="">未指定單位</option>
             {% for g in all_groups %}<option value="{{ g.id }}" {{ 'selected' if cur and g.id == cur[0] }}>{{ label(g.id) }}</option>{% endfor %}</select>
           <button>改提出單位</button></form>
-        <p class="sub" style="margin:6px 0 0">選「未指定單位」：單位報表列在「手動新增（未指定單位）」，處理完到公告頁整批公告。</p>
+        <p class="sub" style="margin:6px 0 0">選「未指定單位」：問題單位報表列在「手動新增（未指定單位）」，處理完到公告頁整批公告。</p>
       {% else %}
         <p class="sub" style="margin:6px 0">從群組收集的問題。如果其實是內部提出的，可以改為手動新增（從原本的單位移出）。</p>
-        <form method="post" action="/admin/issues/{{ i.id }}/manual" onsubmit="return confirm('改為手動新增？單位報表會改列在「手動新增（未指定單位）」，也不會再為原本的群組產生公告。之後可以改回。')">
+        <form method="post" action="/admin/issues/{{ i.id }}/manual" onsubmit="return confirm('改為手動新增？問題單位報表會改列在「手動新增（未指定單位）」，也不會再為原本的群組產生公告。之後可以改回。')">
           <input type="hidden" name="action" value="on"><button>改為手動新增</button></form>
       {% endif %}
     </div>

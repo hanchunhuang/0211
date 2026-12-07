@@ -843,7 +843,7 @@ def test_message_tabs_by_center_and_nav_order(env):
     assert "A群組的訊息" in yz and "C群組的訊息" in yz and "B群組的訊息" not in yz and "2 個 LINE 群組" in yz
     assert "B群組的訊息" in client.get(f"/admin/messages?group={GB}").text   # 舊連結仍可用
     nav = page.split("<nav>")[1].split("</nav>")[0]
-    names = (">每日更新<", ">問題<", ">公告<", ">單位報表<", ">統計報表<", ">原始訊息<", ">單位<")
+    names = (">每日更新<", ">問題<", ">問題單位報表<", ">公告<", ">統計報表<", ">原始訊息<", ">單位<")
     order = sorted((nav.index(x), x) for x in names)
     assert [x for _, x in order] == list(names)
     assert ">總覽<" not in nav and ">系統紀錄<" not in nav               # 總覽、系統紀錄整合成「統計報表」（頁內分頁）

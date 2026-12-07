@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}單位報表｜回饋後台{% endblock %}
+{% block title %}問題單位報表｜回饋後台{% endblock %}
 {% block body %}
-<h1>單位報表</h1>
+<h1>問題單位報表</h1>
 <form class="filters" method="get" id="rf">
   <select name="period" aria-label="期間" onchange="document.getElementById('d').type = this.value === 'day' ? 'date' : 'month'; document.getElementById('d').value=''">
     <option value="month" {{ 'selected' if rep.period == 'month' }}>每月</option>
