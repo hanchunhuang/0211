@@ -826,7 +826,7 @@ def test_new_group_without_join_event_is_registered_everywhere(env):
 
 
 def test_message_tabs_by_center_and_nav_order(env):
-    """原始訊息依中心分頁：同一個中心的多個群組合併成一個分頁。選單順序：總覽、單位報表…單位在最後。"""
+    """原始訊息依中心分頁：同一個中心的多個群組合併成一個分頁。選單順序：每日更新…單位、統計報表在最後。"""
     bot, line, client = env
     gc = "Cgroup_cccccccc"
     for gid in (GA, GB, gc):
@@ -843,9 +843,12 @@ def test_message_tabs_by_center_and_nav_order(env):
     assert "A群組的訊息" in yz and "C群組的訊息" in yz and "B群組的訊息" not in yz and "2 個 LINE 群組" in yz
     assert "B群組的訊息" in client.get(f"/admin/messages?group={GB}").text   # 舊連結仍可用
     nav = page.split("<nav>")[1].split("</nav>")[0]
-    order = [x for x in ("總覽", "單位報表", "問題", "原始訊息", "系統", "公告", ">單位<") if x in nav]
-    assert order == ["總覽", "單位報表", "問題", "原始訊息", "系統", "公告", ">單位<"]
-    assert nav.index("單位報表") < nav.index(">單位<") and "報告<" not in nav
+    order = sorted((nav.index(x), x) for x in (">每日更新<", ">問題<", ">原始訊息<", ">系統紀錄<", ">公告<", ">單位<", ">統計報表<"))
+    assert [x for _, x in order] == [">每日更新<", ">問題<", ">原始訊息<", ">系統紀錄<", ">公告<", ">單位<", ">統計報表<"]
+    assert ">總覽<" not in nav and ">單位報表<" not in nav               # 總覽、單位報表整合成「統計報表」（頁內分頁）
+    for url in ("/admin", "/admin/unit-report"):
+        page = client.get(url).text
+        assert 'class="stabs"' in page and ">總覽</a>" in page and ">單位報表</a>" in page
 
 
 def test_update_report_from_dev_team(env):

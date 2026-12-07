@@ -91,13 +91,12 @@ pre.report { white-space: pre-wrap; word-break: break-word; font: 13px/1.6 ui-mo
   <div class="brand">系統回饋後台</div>
   <nav>
     <a href="/admin/daily" class="{{ 'on' if nav == 'daily' }}">每日更新</a>
-    <a href="/admin" class="{{ 'on' if nav == 'overview' }}">總覽</a>
-    <a href="/admin/unit-report" class="{{ 'on' if nav == 'unit_report' }}">單位報表</a>
     <a href="/admin/issues" class="{{ 'on' if nav in ('issues','issue') }}">問題</a>
     <a href="/admin/messages" class="{{ 'on' if nav == 'messages' }}">原始訊息</a>
     <a href="/admin/systems" class="{{ 'on' if nav in ('systems', 'system', 'fix_new') }}">系統紀錄</a>
     <a href="/admin/announcements" class="{{ 'on' if nav == 'announcements' }}">公告</a>
     <a href="/admin/units" class="{{ 'on' if nav in ('units','group') }}">單位</a>
+    <a href="/admin" class="{{ 'on' if nav in ('overview', 'unit_report') }}">統計報表</a>
   </nav>
   {% if nav != 'login' %}<form method="post" action="/admin/logout" style="margin-left:auto"><button>登出</button></form>{% endif %}
 </div></header>

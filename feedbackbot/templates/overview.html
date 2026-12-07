@@ -1,7 +1,18 @@
 {% extends "base.html" %}
-{% block title %}總覽｜回饋後台{% endblock %}
+{% block title %}統計報表：總覽｜回饋後台{% endblock %}
 {% block body %}
-<h1>總覽{% if group %}：{{ group_label }}{% endif %}</h1>
+<h1>統計報表</h1>
+<div class="stabs" role="tablist">
+  <a href="/admin" class="{{ 'on' if nav == 'overview' }}" role="tab">總覽</a>
+  <a href="/admin/unit-report" class="{{ 'on' if nav == 'unit_report' }}" role="tab">單位報表</a>
+</div>
+<style>
+.stabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: -4px 0 14px; }
+.stabs a { padding: 8px 14px; color: var(--text-2); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.stabs a.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.stabs a:hover { text-decoration: none; color: var(--text); }
+</style>
+{% if group %}<h2 style="margin-top:0">{{ group_label }}</h2>{% endif %}
 <div class="filters">
   <form method="get" action="/admin">
     <select name="group" onchange="this.form.submit()" aria-label="群組">

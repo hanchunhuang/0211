@@ -838,7 +838,8 @@ def overview_tiles(data: Snapshot, db, now: datetime, group: str = "") -> dict:
     for g in ([group] if group else [x["id"] for x in data.groups if x.get("active")]):
         done = db.announced_issue_ids(g)
         mine = {f["issue_id"] for f in data.feedback if f["group_id"] == g and f.get("issue_id")}
-        unannounced += sum(1 for i in data.issues if i["id"] in mine and i["status"] == "resolved" and i["id"] not in done)
+        unannounced += sum(1 for i in data.issues if i["id"] in mine and i["status"] == "resolved"
+                           and not i.get("announced_at") and i["id"] not in done)
     fb = [f for f in data.feedback if not group or f["group_id"] == group]
     return {
         "groups": sum(1 for g in data.groups if g.get("active") and not g.get("excluded")),
