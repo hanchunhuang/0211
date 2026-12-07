@@ -1386,6 +1386,8 @@ def issue_product(db: DB, systems: Systems, i: dict) -> str:
     """問題屬於哪個子系統：管理者選過的優先，否則依關鍵字猜。"""
     if i.get("product") and i["product"] in systems.products(i.get("system_id")):
         return i["product"]
+    if i.get("product_set"):          # 管理者選了「不分子系統」
+        return ""
     text = " ".join(str(i.get(k) or "") for k in ("title", "summary", "resolution_note", "resolution_location", "module"))
     groups = " ".join(db.group_label(g) for g in db.issue_groups(i["id"]))
     return systems.guess_product(i.get("system_id"), text, groups)
@@ -1408,8 +1410,13 @@ def compose_announcement(db: DB, systems: Systems, issue_ids: list[int], feature
         prod = products.get(f"i:{i['id']}", issue_product(db, systems, i))
         sections.setdefault((sid, prod), {"fixed": [], "new": []})["fixed"].append(i)
     for f in feats:
-        prod = products.get(f"f:{f['date']}|{f['system_id']}|{f['title']}", feature_product(systems, f))
-        sections.setdefault((f["system_id"], prod), {"fixed": [], "new": []})["new"].append(f)
+        place = products.get(f"f:{f['date']}|{f['system_id']}|{f['title']}")   # 「系統|子系統」
+        sid, prod = f["system_id"], feature_product(systems, f)
+        if place:
+            psid, _, pprod = place.partition("|")
+            if systems.valid(psid):
+                sid, prod = psid, pprod if pprod in systems.products(psid) else ""
+        sections.setdefault((sid, prod), {"fixed": [], "new": []})["new"].append(f)
 
     def order(k):
         sid, prod = k

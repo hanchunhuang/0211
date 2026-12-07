@@ -1292,7 +1292,7 @@ def test_team_download_and_multi_system_upload(env, tmp_path):
     assert "王小明" in client.get(f"/admin/issues/{export['id']}").text
     assert bot.db.daily("2026-12-07", other)["no_update"]
     page = client.get("/admin/daily?month=2026-12").text
-    assert "王小明" in page and "陳大華" in page and "2026-12-05 修改" in page
+    assert "王小明" in page and "陳大華" in page and "王小明・2026-12-05" in page and page.index("✨ 新功能") > page.index("✅ 解決的問題")
     pipeline.reopen_issue(bot.db, export["id"], bot.now())
     assert not bot.db.issue(export["id"]).get("fixed_by")
     bad = client.post("/admin/fixes/check", data={"md": "# 每日更新報告\n- 日期：2026-12-07\n"}, headers=origin).text
@@ -1341,10 +1341,11 @@ def test_manual_issue_and_batch_announcement(env, tmp_path):
         assert t in page
     fkey = "2026-12-06|daycare|排班表可匯出 Excel"
     # 整理成一則公告
-    assert 'name="prod_' in page and '<option value="日照系統" selected>' in page      # 猜子系統，可以改選
-    page = client.post("/admin/announcements/compose", data={"ids": [export["id"], manual[0]["id"], manual[1]["id"]],
-                                                             "features": [fkey], f"prod_{manual[0]['id']}": "HR人事系統",
-                                                             "action": "compose"}, headers=origin).text
+    assert 'name="prod_' in page and '<option value="daycare|日照系統" selected>' in page      # 猜子系統，可以改選
+    page = client.post("/admin/announcements/compose", data={
+        "ids": [export["id"], manual[0]["id"], manual[1]["id"], stock["id"]], "features": [fkey],
+        f"prod_{manual[0]['id']}": "daycare|HR人事系統", f"prod_{stock['id']}": "pharma",   # 系統判斷錯 → 改到藥師雜誌
+        "action": "compose"}, headers=origin).text
     assert "已修正" in page and "新功能" in page and "排班表可匯出 Excel" in page and f'value="{GA}" checked' in page
     body = page.split("<textarea")[1].split("</textarea>")[0]
     hr, day, ph = body.index("【HR人事系統】"), body.index("【日照系統】"), body.index("【藥師雜誌】")
@@ -1352,6 +1353,8 @@ def test_manual_issue_and_batch_announcement(env, tmp_path):
     assert body.index("登入頁太慢") > hr and body.index("排班表可匯出 Excel") > hr and day < body.index("匯出缺出貨日期") < ph
     assert "→ 修好了 匯出缺出貨日期" in body                                   # 問題＋怎麼解決
     assert bot.db.issue(manual[0]["id"])["product"] == "HR人事系統"              # 選過的記住
+    assert bot.db.issue(stock["id"])["system_id"] == "pharma" and body.index("低庫存提醒") > ph
+    assert all(f["system_id"] == "pharma" for f in bot.db.issue_feedback(stock["id"]))
     text = "各位好：匯出已修好、新增排班匯出"
     r = client.post("/admin/announcements/send-batch", data={"text": text, "groups": [GA, GB],
                     "ids": [export["id"], manual[0]["id"]], "features": [fkey], "action": "send"},

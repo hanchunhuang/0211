@@ -85,8 +85,8 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 
 ## 後台頁面（選單順序）
 
-總覽 → 單位報表（每天／每月各單位提出與解決的問題，可下載 CSV）→ 問題（以日期為主的看板，見下）
-→ 每日更新（每天每個系統：解了哪些問題、怎麼解、在哪裡、新功能；沒執行／無更新的日子也列出）→ 原始訊息（中心分頁、月份、下載當月 CSV）
+每日更新（登入後的首頁；每天左右兩欄並排「✅ 解決的問題」「✨ 新功能（＋其他修改）」，每項標系統，下方列各系統 git 範圍；
+沒執行／無更新的日子也列出）→ 總覽 → 單位報表（每天／每月各單位提出與解決的問題，可下載 CSV）→ 問題（以日期為主的看板，見下）→ 原始訊息（中心分頁、月份、下載當月 CSV）
 → 系統紀錄（只放三樣：同步開發團隊的修改、現況摘要、修改紀錄；處理問題一律在問題頁）→ 公告 → 單位（群組設定：中心名稱、使用系統、處理方式）。
 
 ### 問題頁（`admin.issue_board` + `issues.html`）
@@ -106,7 +106,8 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 `daily_updates.announced_features` 記已公告的標題）→ `/admin/announcements/compose` 用範本組成一則公告（`compose_announcement`，不用 AI）、
 依系統／子系統分段、每項寫「問題 → 怎麼解決 📍 在哪裡」；
 子系統定義在 `systems.json` 的 `products`（名稱＋關鍵字，例如福氣智慧照顧系統的 HR人事／A個管／日照／居服），
-`pipeline.issue_product` 先用問題的 `product`（管理者在公告頁選過會記住），否則依關鍵字猜（群組名稱命中加倍）、
+`pipeline.issue_product` 先用問題的 `product`（管理者在公告頁選過會記住；`product_set` 表示選了「不分子系統」），否則依關鍵字猜（群組名稱命中加倍）。
+公告頁每項的「歸屬」選單可同時改系統與子系統（值 `系統|子系統`；改系統會連 feedback 的 `system_id` 一起改）、
 選群組（預設：提出問題的群組＋使用該系統的群組）→ `/admin/announcements/send-batch` 發送（`send_combined`）；或直接「標記已公告」（`mark_announced`）。
 已公告的問題記 `announced_at`：階段算「已完成」、不再產生草稿、相關待發草稿作廢；`reopen_issue` 會清掉。下方是原本的草稿與紀錄。
 

@@ -11,6 +11,15 @@
 .ditem .where { color: var(--text-2); font-size: 13px; }
 .muted-day { color: var(--text-3); font-size: 13px; padding: 2px 0 6px; }
 .howto { font-size: 13px; }
+.dcols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 760px) { .dcols { grid-template-columns: 1fr; } }
+.dcol { padding: 10px 14px; min-width: 0; }
+.dcol h3 { margin: 0 0 4px; font-size: 15px; }
+.dcol .ditem { margin: 0; padding: 8px 0; border-top: 1px solid var(--grid); word-break: break-word; }
+.dcol .none { color: var(--text-3); font-size: 13px; padding: 6px 0; }
+.spill { display: inline-block; font-size: 11.5px; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+.dstat { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 2px 0; }
+.dstat code { word-break: break-all; }
 .howto code { white-space: pre-wrap; word-break: break-all; }
 </style>
 <h1>每日更新</h1>
@@ -50,21 +59,33 @@
   {% if d.resolved %}<a class="sub" href="/admin/issues?stage=fixed">→ 到待公告</a>{% endif %}
   {% endif %}</div>
 {% if d.ran %}
-<div class="card" style="padding:0">
-  {% for x in d['items'] %}
-  <div class="dsys">
-    <div class="hd"><b>{{ sysname(x.system_id) | shortname }}</b>
-      <span class="sub">{% if x.no_update %}今日無更新{% elif x.range %}git：<code>{{ x.range }}</code>{% endif %}・解決 {{ x.resolved | length }}・新功能 {{ x.features | length }}{% if x.runs and x.runs > 1 %}・執行 {{ x.runs }} 次{% endif %}</span></div>
-    {% for r in x.resolved %}<div class="ditem">✅ <a href="/admin/issues/{{ r.id }}">#{{ r.id }} {{ r.title }}</a>
-      <div class="where">怎麼解：{{ r.how }}{% if r.where %}<br>📍 {{ r.where }}{% endif %}{% if r.by or r.fixed_at %}<br>👤 {{ r.by }}{% if r.fixed_at %}・{{ r.fixed_at }} 修改{% endif %}{% endif %}</div></div>{% endfor %}
-    {% for r in x.partial %}<div class="ditem">🟡 部分解決 <a href="/admin/issues/{{ r.id }}">#{{ r.id }} {{ r.title }}</a>
-      {% if r.how or r.basis %}<div class="where">{{ r.how }}{% if r.basis %}（{{ r.basis }}）{% endif %}</div>{% endif %}</div>{% endfor %}
-    {% for f in x.features %}<div class="ditem">✨ 新功能：{{ f.title }}
-      <div class="where">{{ f.how }}{% if f.where %}<br>📍 {{ f.where }}{% endif %}{% if f.by or f.fixed_at %}<br>👤 {{ f.by }}{% if f.fixed_at %}・{{ f.fixed_at }}{% endif %}{% endif %}</div></div>{% endfor %}
-    {% for f in x.others %}<div class="ditem">🔧 {{ f.title }}{% if f.how %}<div class="where">{{ f.how }}{% if f.where %}・📍 {{ f.where }}{% endif %}</div>{% endif %}</div>{% endfor %}
+<div class="dcols">
+  <div class="card dcol">
+    <h3>✅ 解決的問題 <span class="sub">{{ d.resolved }} 題{% if d.partial %}・部分解決 {{ d.partial }} 題{% endif %}</span></h3>
+    {% for x in d['items'] %}{% for r in x.resolved %}
+    <div class="ditem"><span class="spill">{{ sysname(x.system_id) | shortname }}</span> <a href="/admin/issues/{{ r.id }}"><b>#{{ r.id }} {{ r.title }}</b></a>
+      <div class="where">{{ r.how }}{% if r.where %}<br>📍 {{ r.where }}{% endif %}{% if r.by or r.fixed_at %}<br>👤 {{ r.by }}{% if r.fixed_at %}・{{ r.fixed_at }}{% endif %}{% endif %}</div></div>
+    {% endfor %}{% endfor %}
+    {% for x in d['items'] %}{% for r in x.partial %}
+    <div class="ditem">🟡 <span class="spill">{{ sysname(x.system_id) | shortname }}</span> <a href="/admin/issues/{{ r.id }}">#{{ r.id }} {{ r.title }}</a> <span class="sub">部分解決</span>
+      {% if r.how or r.basis %}<div class="where">{{ r.how }}{% if r.basis %}（{{ r.basis }}）{% endif %}</div>{% endif %}</div>
+    {% endfor %}{% endfor %}
+    {% if not d.resolved and not d.partial %}<div class="none">沒有</div>{% endif %}
   </div>
-  {% endfor %}
+  <div class="card dcol">
+    <h3>✨ 新功能 <span class="sub">{{ d.features }} 項{% if d.others %}・其他修改 {{ d.others }} 項{% endif %}</span></h3>
+    {% for x in d['items'] %}{% for f in x.features %}
+    <div class="ditem"><span class="spill">{{ sysname(x.system_id) | shortname }}</span> <b>{{ f.title }}</b>
+      <div class="where">{{ f.how }}{% if f.where %}<br>📍 {{ f.where }}{% endif %}{% if f.by or f.fixed_at %}<br>👤 {{ f.by }}{% if f.fixed_at %}・{{ f.fixed_at }}{% endif %}{% endif %}</div></div>
+    {% endfor %}{% endfor %}
+    {% if not d.features %}<div class="none">沒有</div>{% endif %}
+    {% if d.others %}<div class="others"><div class="sub" style="margin-top:8px"><b>🔧 其他修改</b></div>
+      {% for x in d['items'] %}{% for f in x.others %}
+      <div class="ditem"><span class="spill">{{ sysname(x.system_id) | shortname }}</span> {{ f.title }}{% if f.how %}<div class="where">{{ f.how }}{% if f.where %}・📍 {{ f.where }}{% endif %}</div>{% endif %}</div>
+      {% endfor %}{% endfor %}</div>{% endif %}
+  </div>
 </div>
+<div class="dstat sub">{% for x in d['items'] %}<span>{{ sysname(x.system_id) | shortname }}：{% if x.no_update %}無更新{% elif x.range %}<code>{{ x.range }}</code>{% else %}已比對{% endif %}{% if x.runs and x.runs > 1 %}（{{ x.runs }} 次）{% endif %}</span>{% endfor %}</div>
 {% else %}<div class="muted-day">沒有執行比對</div>{% endif %}
 {% endfor %}
 {% endblock %}

@@ -137,13 +137,13 @@ def build_router(get_bot: Callable) -> APIRouter:
 
     # ------------------------------------------------------------ 登入／登出
     @public.get("/login", response_class=HTMLResponse)
-    def login_page(request: Request, next: str = "/admin", error: str = ""):
+    def login_page(request: Request, next: str = "/admin/daily", error: str = ""):
         if not get_bot().s.admin_web_password:
             raise HTTPException(503, "後台未啟用：請在設定中填入 ADMIN_WEB_PASSWORD")
         return render(request, "login.html", next=_safe_next(next), error=error)
 
     @public.post("/login")
-    def login(request: Request, password: str = Form(...), next: str = Form("/admin")):
+    def login(request: Request, password: str = Form(...), next: str = Form("/admin/daily")):
         bot = get_bot()
         pw = bot.s.admin_web_password
         if not pw:
@@ -677,8 +677,15 @@ def build_router(get_bot: Callable) -> APIRouter:
             ps = bot.systems.products(x.get("system_id"))
             return (bot.systems.name(x.get("system_id")), ps.index(x["product"]) if x["product"] in ps else 99)
         pending.sort(key=order)
+        # 「歸屬」選單：每個系統一組，有子系統的再分子系統
+        places = []
+        for sid, name in bot.systems.options():
+            short = re.sub(r"[（(].*$", "", name)
+            ps = bot.systems.products(sid)
+            places.append({"label": short, "opts": [(sid, f"{short}（不分子系統）" if ps else short)]
+                           + [(f"{sid}|{p}", p) for p in ps]})
         return render(request, "announcements.html", rows=db.announcements()[:200], label=db.group_label,
-                      pending=pending, features=feats, products=bot.systems.products)
+                      pending=pending, features=feats, places=places)
 
     @r.post("/announcements/compose", response_class=HTMLResponse)
     async def announcements_compose(request: Request):
@@ -689,17 +696,26 @@ def build_router(get_bot: Callable) -> APIRouter:
         features = [str(x) for x in form.getlist("features")]
         action = str(form.get("action") or "compose")
         products: dict[str, str] = {}
-        for iid in ids:                 # 頁面上選的子系統：記到問題上，下次不用再選
+        now = bot.now()
+        for iid in ids:                 # 頁面上選的「系統｜子系統」：記到問題上，下次不用再選
             i = bot.db.issue(iid)
-            p = str(form.get(f"prod_{iid}") or "")
-            if i and p in bot.systems.products(i.get("system_id")):
-                products[f"i:{iid}"] = p
-                if i.get("product") != p:
-                    bot.db.update_issue(iid, bot.now(), product=p)
+            v = str(form.get(f"prod_{iid}") or "")
+            if not i or not v:
+                continue
+            sid, _, prod = v.partition("|")
+            if not bot.systems.valid(sid) or (prod and prod not in bot.systems.products(sid)):
+                continue
+            if sid != i.get("system_id"):                       # 系統判斷錯：改到正確的系統
+                bot.db.update_issue(iid, now, system_id=sid)
+                for f in bot.db.issue_feedback(iid):
+                    bot.db.s.update("feedback", f["id"], {"system_id": sid})
+            if (i.get("product") or "") != prod or sid != i.get("system_id"):
+                bot.db.update_issue(iid, now, product=prod or None, product_set=1)
+            products[f"i:{iid}"] = prod
         for k in features:
-            p = str(form.get(f"fprod:{k}") or "")
-            if p:
-                products[f"f:{k}"] = p
+            v = str(form.get(f"fprod:{k}") or "")
+            if v:
+                products[f"f:{k}"] = v
         if not ids and not features:
             return back("/admin/announcements")
         if action == "mark":
