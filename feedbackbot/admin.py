@@ -330,7 +330,7 @@ def build_router(get_bot: Callable) -> APIRouter:
         anns = [a for a in db.announcements() if iid in json.loads(a["issue_ids"])]
         return render(request, "issue.html", i=i, by_group=by_group, source=db.messages_by_ids(msg_ids), anns=anns,
                       analysis=json.loads(i["analysis"]) if i.get("analysis") else None,
-                      commits=json.loads(i.get("fix_commits") or "[]"), label=db.group_label,
+                      commits=json.loads(i.get("fix_commits") or "[]"), label=db.group_label, all_groups=db.groups(),
                       fix_prompt=pipeline.fix_prompt(db, get_bot().systems, iid),
                       notes=json.loads(i.get("notes") or "[]"), author=author, others=others)
 
@@ -634,13 +634,16 @@ def build_router(get_bot: Callable) -> APIRouter:
         return back(_safe_next(next) if next else "/admin/issues")
 
     @r.post("/issues/{iid}/manual")
-    def issue_manual(request: Request, iid: int, action: str = Form("on")):
-        """把群組收集來的問題改為「手動新增」（從原本的單位移出），或改回群組提出。"""
+    def issue_manual(request: Request, iid: int, action: str = Form("on"), group: str = Form("")):
+        """把群組收集來的問題改為「手動新增」（從原本的單位移出）、改回群組提出，或改手動新增問題的提出單位。"""
         bot = get_bot()
         if not bot.db.issue(iid):
             raise HTTPException(404)
         author = unquote(request.cookies.get("fbot_author", "")) or "管理者"
-        if action == "off":
+        if action == "unit":
+            if not pipeline.set_manual_unit(bot.db, iid, group, bot.now(), author):
+                raise HTTPException(400, "只能修改手動新增的問題")
+        elif action == "off":
             pipeline.unmake_manual(bot.db, iid, bot.now(), author)
         else:
             pipeline.make_manual(bot.db, iid, bot.now(), author)

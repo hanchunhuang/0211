@@ -1337,6 +1337,16 @@ def test_manual_issue_and_batch_announcement(env, tmp_path):
     client.post("/admin/issues/new", data={"title": "請假單沒有通知", "systems": ["daycare"], "group": GA}, headers=origin)
     leave = issue_by_title(bot, "請假單沒有通知")
     assert bot.db.issue_groups(leave["id"]) == [GA]
+    # 手動新增的問題可以改提出單位（改成未指定、再改回）
+    assert "改提出單位" in client.get(f"/admin/issues/{leave['id']}").text
+    client.post(f"/admin/issues/{leave['id']}/manual", data={"action": "unit", "group": ""}, headers=origin)
+    assert bot.db.issue_groups(leave["id"]) == []
+    client.post(f"/admin/issues/{leave['id']}/manual", data={"action": "unit", "group": GA}, headers=origin)
+    assert bot.db.issue_groups(leave["id"]) == [GA]
+    client.post(f"/admin/issues/{manual[0]['id']}/manual", data={"action": "unit", "group": GB}, headers=origin)
+    assert bot.db.issue_groups(manual[0]["id"]) == [GB]                      # 原本沒有單位 → 建一筆回饋
+    client.post(f"/admin/issues/{manual[0]['id']}/manual", data={"action": "unit", "group": ""}, headers=origin)
+    assert bot.db.issue_groups(manual[0]["id"]) == []
     # 單位報表：手動新增的問題也列入（沒指定單位的另列「手動新增」；有指定單位的列在該單位、標示手動新增）
     rep = client.get("/admin/unit-report?period=month&date=2026-12").text
     assert "手動新增（未指定單位）" in rep and "登入頁太慢" in rep and "請假單沒有通知" in rep and "➕ 手動新增" in rep

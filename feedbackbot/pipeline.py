@@ -1140,6 +1140,26 @@ def make_manual(db: DB, issue_id: int, now: datetime, author: str = "") -> bool:
     return True
 
 
+def set_manual_unit(db: DB, issue_id: int, group_id: str, now: datetime, author: str = "") -> bool:
+    """手動新增的問題改「提出的單位」（空白＝未指定單位）。只動手動建立的回饋（沒有原始訊息的那幾筆）。"""
+    i = db.issue(issue_id)
+    if not i or not i.get("manual") or (group_id and not db.group(group_id)):
+        return False
+    mine = [f for f in db.issue_feedback(issue_id) if not json.loads(f.get("message_ids") or "[]")]
+    if group_id and not mine:
+        fid = db.add_feedback(group_id=group_id, message_ids=[], reporter=i.get("created_by") or author, kind=i["kind"],
+                              title=i["title"], detail=i.get("summary") or i["title"], severity=None,
+                              digest_date=now.strftime("%Y-%m-%d"), now=now, system_id=i.get("system_id") or UNKNOWN)
+        db.link_feedback(fid, issue_id)
+    for f in mine:
+        if (f.get("group_id") or "") != group_id:
+            db.s.update("feedback", f["id"], {"group_id": group_id,
+                                              "orig_group_id": f.get("orig_group_id") or f.get("group_id") or None})
+    db.add_issue_note(issue_id, author or "管理者",
+                      f"提出的單位改為：{db.group_label(group_id) if group_id else '未指定單位'}", now)
+    return True
+
+
 def unmake_manual(db: DB, issue_id: int, now: datetime, author: str = "") -> bool:
     """改回群組提出：還原 make_manual 移出的回饋。"""
     i = db.issue(issue_id)

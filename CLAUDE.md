@@ -107,7 +107,8 @@ marked（公告頁「只標記已公告」的紀錄：`pipeline.record_marked`�
 上方「➕ 新增問題」（`/admin/issues/new`）：勾選系統（每個系統各建一個問題，`manual=1`）、可選提出的單位（有選才會建一筆 feedback 連到該群組）。
 手動新增且沒有單位的問題完成後停在「待公告」，等公告頁整批公告。
 問題詳情頁「提出來源」：群組收集來的問題可「改為手動新增」（`pipeline.make_manual`：回饋的 `group_id` 清空、原單位存 `orig_group_id`，
-問題記 `manual=1`、`manual_from_group=1`；`db.issue_groups` 會略過空白群組，所以單位報表改列在手動新增、也不再為原群組產生公告），可「改回群組提出」（`unmake_manual`）。
+問題記 `manual=1`、`manual_from_group=1`；`db.issue_groups` 會略過空白群組，所以單位報表改列在手動新增、也不再為原群組產生公告），可「改回群組提出」（`unmake_manual`）；
+手動新增的問題可在這裡改「提出的單位」（`set_manual_unit`，含「未指定單位」；只動沒有原始訊息的回饋）。
 
 ### 公告頁（`announcements.html`）
 
