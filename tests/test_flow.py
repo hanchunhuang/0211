@@ -843,12 +843,14 @@ def test_message_tabs_by_center_and_nav_order(env):
     assert "A群組的訊息" in yz and "C群組的訊息" in yz and "B群組的訊息" not in yz and "2 個 LINE 群組" in yz
     assert "B群組的訊息" in client.get(f"/admin/messages?group={GB}").text   # 舊連結仍可用
     nav = page.split("<nav>")[1].split("</nav>")[0]
-    order = sorted((nav.index(x), x) for x in (">每日更新<", ">問題<", ">原始訊息<", ">系統紀錄<", ">公告<", ">單位<", ">統計報表<"))
-    assert [x for _, x in order] == [">每日更新<", ">問題<", ">原始訊息<", ">系統紀錄<", ">公告<", ">單位<", ">統計報表<"]
-    assert ">總覽<" not in nav and ">單位報表<" not in nav               # 總覽、單位報表整合成「統計報表」（頁內分頁）
-    for url in ("/admin", "/admin/unit-report"):
+    order = sorted((nav.index(x), x) for x in (">每日更新<", ">問題<", ">原始訊息<", ">公告<", ">單位<", ">統計報表<"))
+    assert [x for _, x in order] == [">每日更新<", ">問題<", ">原始訊息<", ">公告<", ">單位<", ">統計報表<"]
+    assert ">總覽<" not in nav and ">單位報表<" not in nav and ">系統紀錄<" not in nav   # 整合成「統計報表」（頁內分頁）
+    for url in ("/admin", "/admin/unit-report", "/admin/systems"):
         page = client.get(url).text
-        assert 'class="stabs"' in page and ">總覽</a>" in page and ">單位報表</a>" in page
+        tabs = page.split('class="stabs"')[1].split("</div>")[0]
+        assert ">總覽</a>" in tabs and ">單位報表</a>" in tabs and ">系統紀錄</a>" in tabs
+        assert 'class="on">統計報表</a>' in page.split("<nav>")[1].split("</nav>")[0]
 
 
 def test_update_report_from_dev_team(env):

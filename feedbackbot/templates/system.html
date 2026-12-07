@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{{ name }}｜系統紀錄｜回饋後台{% endblock %}
 {% block body %}
+{% include "_stabs.html" %}
 <p class="sub"><a href="/admin/systems">系統紀錄</a> ／ {{ sid }}</p>
-<h1>{{ name }}</h1>
+<h2 style="margin-top:0">{{ name }}</h2>
 {% if applied %}<div class="card" style="margin-bottom:12px;border-color:var(--good)">✅ 報告已套用：內容已記入下方的修改紀錄。</div>{% endif %}
 <p><a href="/admin/fixes/new">＋ 上傳修改回報／更新報告</a>　<a href="/admin/systems/{{ sid }}/changelog.md">⬇ 下載完整修改紀錄（.md）</a></p>
 

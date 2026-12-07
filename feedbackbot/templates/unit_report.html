@@ -1,17 +1,7 @@
 {% extends "base.html" %}
 {% block title %}統計報表：單位報表｜回饋後台{% endblock %}
 {% block body %}
-<h1>統計報表</h1>
-<div class="stabs" role="tablist">
-  <a href="/admin" class="{{ 'on' if nav == 'overview' }}" role="tab">總覽</a>
-  <a href="/admin/unit-report" class="{{ 'on' if nav == 'unit_report' }}" role="tab">單位報表</a>
-</div>
-<style>
-.stabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: -4px 0 14px; }
-.stabs a { padding: 8px 14px; color: var(--text-2); border-bottom: 2px solid transparent; margin-bottom: -1px; }
-.stabs a.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
-.stabs a:hover { text-decoration: none; color: var(--text); }
-</style>
+{% include "_stabs.html" %}
 <form class="filters" method="get" id="rf">
   <select name="period" aria-label="期間" onchange="document.getElementById('d').type = this.value === 'day' ? 'date' : 'month'; document.getElementById('d').value=''">
     <option value="month" {{ 'selected' if rep.period == 'month' }}>每月</option>

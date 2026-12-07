@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}系統紀錄｜回饋後台{% endblock %}
+{% block title %}統計報表：系統紀錄｜回饋後台{% endblock %}
 {% block body %}
-<h1>系統紀錄</h1>
+{% include "_stabs.html" %}
 <p class="sub">每套系統的修改紀錄、同步開發團隊的修改、現況摘要。要處理問題請到「<a href="/admin/issues">問題</a>」頁。</p>
 <div class="card scroll"><table>
   <tr><th>系統</th><th class="n">修改紀錄</th><th>最近修改</th><th>上次同步</th></tr>
