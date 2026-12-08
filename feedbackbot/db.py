@@ -90,6 +90,38 @@ class DB:
         self.s.update("groups", group_id, {"systems": list(system_ids)})
         return True
 
+    # 各單位登入各系統用的帳號密碼：獨立集合（id＝groupId），不放進 groups，
+    # 避免跟著群組資料被列表、統計或送給 Claude。
+    def group_accounts(self, group_id: str) -> list[dict]:
+        doc = self.s.get("accounts", group_id) or {}
+        try:
+            items = json.loads(doc.get("items") or "[]")
+        except ValueError:
+            items = []
+        return [x for x in items if isinstance(x, dict)]
+
+    def all_group_accounts(self) -> dict[str, list[dict]]:
+        out = {}
+        for doc in self.s.find("accounts"):
+            try:
+                items = json.loads(doc.get("items") or "[]")
+            except ValueError:
+                items = []
+            if doc.get("group_id"):
+                out[doc["group_id"]] = [x for x in items if isinstance(x, dict)]
+        return out
+
+    def set_group_accounts(self, group_id: str, items: list[dict], now: datetime) -> bool:
+        if not self.group(group_id):
+            return False
+        clean = [{"system_id": str(x.get("system_id") or ""), "account": str(x.get("account") or "").strip(),
+                  "password": str(x.get("password") or ""), "note": str(x.get("note") or "").strip()}
+                 for x in items]
+        clean = [x for x in clean if x["account"] or x["password"]]
+        self.s.set("accounts", group_id, {"group_id": group_id, "items": json.dumps(clean, ensure_ascii=False),
+                                          "updated_at": now.isoformat()})
+        return True
+
     def find_group_by_suffix(self, code: str) -> dict | None:
         return next((g for g in self.groups() if code and g["id"].endswith(code)), None)
 

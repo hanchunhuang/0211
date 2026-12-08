@@ -412,6 +412,36 @@ def test_units_page(env):
     assert any("開始收集" in t for _, t in line.pushes)
 
 
+def test_group_system_accounts(env):
+    """單位頁可以填各系統的帳號密碼：存在獨立集合、單位列表只顯示帳號、空白列＝刪除。"""
+    bot, line, client = env
+    ts = int(datetime(2026, 11, 21, 9, 0, tzinfo=TZ).timestamp() * 1000)
+    post(client, {"type": "join", "timestamp": ts, "source": {"type": "group", "groupId": GA}})
+    sid = bot.systems.ids()[0]
+    bot.db.set_group_systems(GA, [sid])
+    bot.s.admin_web_password = "pw"
+    h = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=h)
+    r = client.get(f"/admin/groups/{GA}")
+    assert "系統帳號密碼" in r.text and f'<option value="{sid}" selected' in r.text
+    assert "＋ 填寫" in client.get("/admin/units").text
+    r = client.post(f"/admin/groups/{GA}/accounts", headers=h, follow_redirects=False, data={
+        "acc_sys": [sid, "no-such", sid], "acc_user": ["center01", "x", ""], "acc_pw": ["S3cret!", "y", ""],
+        "acc_note": ["主管帳號", "", ""]})
+    assert r.status_code == 303 and r.headers["location"].endswith("#accounts")
+    accs = bot.db.group_accounts(GA)
+    assert accs == [{"system_id": sid, "account": "center01", "password": "S3cret!", "note": "主管帳號"},
+                    {"system_id": "", "account": "x", "password": "y", "note": ""}]
+    assert "password" not in bot.db.group(GA) and "S3cret" not in json.dumps(bot.db.group(GA), ensure_ascii=False)
+    units = client.get("/admin/units").text
+    assert "center01" in units and "S3cret!" not in units
+    assert 'value="S3cret!"' in client.get(f"/admin/groups/{GA}").text
+    client.post(f"/admin/groups/{GA}/accounts", headers=h, data={
+        "acc_sys": [sid, ""], "acc_user": ["center01", ""], "acc_pw": ["S3cret!", ""], "acc_note": ["", ""]})
+    assert [a["account"] for a in bot.db.group_accounts(GA)] == ["center01"]
+    assert client.post("/admin/groups/nope/accounts", headers=h, data={"acc_user": ["a"]}).status_code == 404
+
+
 def test_multiple_systems(env, tmp_path):
     """回饋依系統分類：只在同系統內合併、用該系統的程式碼分析、改系統後重新分析、各系統分別配對 commit。"""
     from feedbackbot.systems import Systems

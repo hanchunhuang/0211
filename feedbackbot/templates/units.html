@@ -21,7 +21,7 @@
 <h2>{{ profile.name }} 負責收集的單位</h2>
 <div class="card scroll">
   {% if active %}<table>
-    <tr><th>中心</th><th>使用系統</th><th>LINE 群組</th><th>加入時間</th><th class="n">訊息（7天／全部）</th><th class="n">回饋</th>
+    <tr><th>中心</th><th>使用系統</th><th>系統帳號</th><th>LINE 群組</th><th>加入時間</th><th class="n">訊息（7天／全部）</th><th class="n">回饋</th>
       <th class="n">未完成問題</th><th class="n">已修正</th><th>最後訊息</th></tr>
     {% for g in active %}
     <tr>
@@ -29,6 +29,11 @@
         {% if g.summary_only %} <span class="pill">只歸納</span>{% endif %}
         {% if not g.center_set %} <span class="pill draft">未設定</span>{% endif %}</td>
       <td class="sub">{% if g.systems %}{% for x in g.systems %}<span class="pill" style="margin:1px">{{ sysname(x) }}</span>{% endfor %}{% else %}<span class="pill draft">未設定</span>{% endif %}</td>
+      <td class="sub">{% set accs = accounts.get(g.id, []) %}
+        {% for a in accs %}<div>{% if a.system_id and (g.systems or [])|length != 1 %}<span class="sub nowrap">{{ sysname(a.system_id).split('（')[0] }}</span> {% endif %}<strong class="nowrap">{{ a.account or '（只有密碼）' }}</strong></div>{% endfor %}
+        {% set have = accs | map(attribute='system_id') | list %}
+        {% set missing = (g.systems or []) | reject('in', have) | list %}
+        <a href="/admin/groups/{{ g.id }}#accounts" class="nowrap">{% if not accs %}＋ 填寫{% elif missing %}＋ 補填{% else %}編輯{% endif %}</a></td>
       <td class="sub nowrap">{{ g.name or '' }}</td>
       <td class="sub nowrap">{{ g.joined_at | t }}</td>
       <td class="n">{{ g.msgs7 }}／{{ g.msgs }}</td>

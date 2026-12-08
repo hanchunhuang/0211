@@ -187,7 +187,7 @@ def build_router(get_bot: Callable) -> APIRouter:
         left = [g for g in rows if not g.get("active")]
         unset = [g for g in active if not g.get("center_set")]
         return render(request, "units.html", profile=bot.bot_profile(), active=active, left=left, unset=unset,
-                      excluded=excluded)
+                      excluded=excluded, accounts=db.all_group_accounts())
 
     # ------------------------------------------------------------ 群組
     @r.get("/groups/{gid}", response_class=HTMLResponse)
@@ -207,7 +207,7 @@ def build_router(get_bot: Callable) -> APIRouter:
         _mark_used(msgs, data.feedback)
         return render(request, "group.html", g=g, stats=stats, issues=issues, feedback=list(reversed(my_fb))[:100],
                       msgs=msgs, page=page, pages=max(1, -(-total // PAGE_SIZE)), label=db.group_label(gid),
-                      shared=lambda iid: len(data.issue_groups(iid)))
+                      shared=lambda iid: len(data.issue_groups(iid)), accounts=db.group_accounts(gid))
 
     @r.post("/groups/{gid}/systems")
     async def set_systems(gid: str, request: Request):
@@ -216,6 +216,18 @@ def build_router(get_bot: Callable) -> APIRouter:
         chosen = [x for x in form.getlist("systems") if bot.systems.valid(x)]
         bot.db.set_group_systems(gid, chosen)
         return back(f"/admin/groups/{gid}")
+
+    @r.post("/groups/{gid}/accounts")
+    async def set_accounts(gid: str, request: Request):
+        """各系統的登入帳號密碼（每列：系統、帳號、密碼、備註；帳號密碼都空白＝刪除這列）。"""
+        bot = get_bot()
+        form = await request.form()
+        cols = [form.getlist(k) for k in ("acc_sys", "acc_user", "acc_pw", "acc_note")]
+        items = [{"system_id": sid if bot.systems.valid(sid) else "", "account": user, "password": pw, "note": note}
+                 for sid, user, pw, note in zip(*cols)]
+        if not bot.db.set_group_accounts(gid, items, bot.now()):
+            raise HTTPException(404)
+        return back(f"/admin/groups/{gid}#accounts")
 
     @r.post("/groups/{gid}/mode")
     def set_mode(gid: str, mode: str = Form(...)):
