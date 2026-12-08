@@ -1,5 +1,13 @@
 {% extends "base.html" %}
-{% block title %}負責單位｜回饋後台{% endblock %}
+{% from "_accounts.html" import accform with context %}
+{% block title %}負責單位｜回饋後台<style>
+  .acccell { min-width: 170px; max-width: 260px; }
+  .acc1 { padding: 2px 0 6px; font-size: 13px; }
+  .acc1 strong { font-weight: 600; word-break: break-all; }
+  .accnote { word-break: break-all; }
+  .linkbtn { border: 0; background: none; padding: 0; color: var(--accent); font-size: 13px; }
+</style>
+{% endblock %}
 {% block body %}
 <div class="card" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
   {% if profile.picture %}<img src="{{ profile.picture }}" alt="" width="56" height="56" style="border-radius:50%">{% endif %}
@@ -29,11 +37,16 @@
         {% if g.summary_only %} <span class="pill">只歸納</span>{% endif %}
         {% if not g.center_set %} <span class="pill draft">未設定</span>{% endif %}</td>
       <td class="sub">{% if g.systems %}{% for x in g.systems %}<span class="pill" style="margin:1px">{{ sysname(x) }}</span>{% endfor %}{% else %}<span class="pill draft">未設定</span>{% endif %}</td>
-      <td class="sub">{% set accs = accounts.get(g.id, []) %}
-        {% for a in accs %}<div>{% if a.system_id and (g.systems or [])|length != 1 %}<span class="sub nowrap">{{ sysname(a.system_id).split('（')[0] }}</span> {% endif %}<strong class="nowrap">{{ a.account or '（只有密碼）' }}</strong></div>{% endfor %}
+      <td class="acccell">{% set accs = accounts.get(g.id, []) %}
+        {% for a in accs %}<div class="acc1">
+          {% if a.system_id and (g.systems or [])|length != 1 %}<div class="sub nowrap">{{ sysname(a.system_id) | shortname }}</div>{% endif %}
+          <div><span class="sub">帳號</span> <strong>{{ a.account or '—' }}</strong></div>
+          <div><span class="sub">密碼</span> <strong>{{ a.password or '—' }}</strong></div>
+          {% if a.note %}<div class="sub accnote">{{ a.note | linkify }}</div>{% endif %}
+        </div>{% endfor %}
         {% set have = accs | map(attribute='system_id') | list %}
         {% set missing = (g.systems or []) | reject('in', have) | list %}
-        <a href="/admin/groups/{{ g.id }}#accounts" class="nowrap">{% if not accs %}＋ 填寫{% elif missing %}＋ 補填{% else %}編輯{% endif %}</a></td>
+        <button type="button" class="linkbtn" onclick="document.getElementById('acc-{{ loop.index }}').showModal()">{% if not accs %}＋ 填寫{% elif missing %}✏️ 編輯／補填{% else %}✏️ 編輯{% endif %}</button></td>
       <td class="sub nowrap">{{ g.name or '' }}</td>
       <td class="sub nowrap">{{ g.joined_at | t }}</td>
       <td class="n">{{ g.msgs7 }}／{{ g.msgs }}</td>
@@ -43,7 +56,15 @@
       <td class="sub nowrap">{{ g.last_msg | t or '（尚無訊息）' }}</td>
     </tr>
     {% endfor %}
-  </table>{% else %}<div class="empty">目前還沒有加入任何群組。在 LINE 把「{{ profile.name }}」邀請進客戶群組即可開始收集。</div>{% endif %}
+  </table>
+  {% for g in active %}
+  <dialog class="acc" id="acc-{{ loop.index }}" aria-label="{{ g.label }} 的系統帳號密碼">
+    <h3 style="margin:0 0 4px">{{ g.label }}：系統帳號密碼</h3>
+    <p class="sub" style="margin:0 0 8px">備註可以放登入網址。帳號和密碼都清空再儲存＝刪除那一列。</p>
+    {{ accform(g, accounts.get(g.id, []), '/admin/units') }}
+  </dialog>
+  {% endfor %}
+  {% else %}<div class="empty">目前還沒有加入任何群組。在 LINE 把「{{ profile.name }}」邀請進客戶群組即可開始收集。</div>{% endif %}
 </div>
 
 {% if excluded %}
@@ -72,4 +93,11 @@
 <p class="sub">已離開的群組資料仍保留，可以點進去查看過去的訊息與回饋。</p>
 </div>
 {% endif %}
+<style>
+  .acccell { min-width: 170px; max-width: 260px; }
+  .acc1 { padding: 2px 0 6px; font-size: 13px; }
+  .acc1 strong { font-weight: 600; word-break: break-all; }
+  .accnote { word-break: break-all; }
+  .linkbtn { border: 0; background: none; padding: 0; color: var(--accent); font-size: 13px; }
+</style>
 {% endblock %}

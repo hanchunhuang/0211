@@ -1,0 +1,27 @@
+{# 系統帳號密碼的編輯表單：單位列表（對話框）和群組頁共用 #}
+{% macro accrow(a) %}
+  <div class="accrow">
+    <select name="acc_sys" aria-label="系統">
+      <option value="">（不指定系統）</option>
+      {% for sid, sname in sys_options %}<option value="{{ sid }}" {{ 'selected' if sid == a.system_id }}>{{ sname }}</option>{% endfor %}
+    </select>
+    <input type="text" name="acc_user" value="{{ a.account or '' }}" placeholder="帳號" aria-label="帳號" autocomplete="off">
+    <span class="pw"><input type="text" name="acc_pw" value="{{ a.password or '' }}" placeholder="密碼" aria-label="密碼" autocomplete="off"></span>
+    <input type="text" name="acc_note" value="{{ a.note or '' }}" placeholder="備註（登入網址、身分…）" aria-label="備註" autocomplete="off">
+  </div>
+{% endmacro %}
+{% macro accform(g, accounts, next='') %}
+  <form method="post" action="/admin/groups/{{ g.id }}/accounts">
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    {% set have = accounts | map(attribute='system_id') | list %}
+    {% for a in accounts %}{{ accrow(a) }}{% endfor %}
+    {% for sid in (g.systems or []) if sid not in have %}{{ accrow({'system_id': sid}) }}{% endfor %}
+    {% if not accounts and not g.systems %}{{ accrow({}) }}{% endif %}
+    <template>{{ accrow({'system_id': (g.systems or [''])[0]}) }}</template>
+    <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+      <button type="button" onclick="addAcc(this)">＋ 再加一組帳號</button>
+      <button class="primary">儲存帳號密碼</button>
+      {% if next %}<button type="button" onclick="this.closest('dialog').close()">取消</button>{% endif %}
+    </div>
+  </form>
+{% endmacro %}

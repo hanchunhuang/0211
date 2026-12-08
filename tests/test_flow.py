@@ -434,7 +434,19 @@ def test_group_system_accounts(env):
                     {"system_id": "", "account": "x", "password": "y", "note": ""}]
     assert "password" not in bot.db.group(GA) and "S3cret" not in json.dumps(bot.db.group(GA), ensure_ascii=False)
     units = client.get("/admin/units").text
-    assert "center01" in units and "S3cret!" not in units
+    assert "center01" in units and "S3cret!" in units and "主管帳號" in units   # 列表直接看得到帳號密碼備註
+    assert '<dialog class="acc"' in units and 'name="next" value="/admin/units"' in units
+    # 在單位列表直接編輯：存完回到單位列表；備註裡的網址變成連結、其他內容要跳脫
+    r = client.post(f"/admin/groups/{GA}/accounts", headers=h, follow_redirects=False, data={
+        "next": "/admin/units", "acc_sys": [sid, ""], "acc_user": ["center01", "x"], "acc_pw": ["S3cret!", "y"],
+        "acc_note": ["主管帳號 https://care.example.com/login?a=1 <b>", ""]})
+    assert r.headers["location"] == "/admin/units"
+    units = client.get("/admin/units").text
+    assert '<a href="https://care.example.com/login?a=1" target="_blank"' in units and "&lt;b&gt;" in units
+    r = client.post(f"/admin/groups/{GA}/accounts", headers=h, follow_redirects=False, data={
+        "next": "https://evil.example.com", "acc_user": ["center01"], "acc_pw": ["S3cret!"], "acc_sys": [sid],
+        "acc_note": ["主管帳號"]})
+    assert r.headers["location"] == "/admin"
     assert 'value="S3cret!"' in client.get(f"/admin/groups/{GA}").text
     client.post(f"/admin/groups/{GA}/accounts", headers=h, data={
         "acc_sys": [sid, ""], "acc_user": ["center01", ""], "acc_pw": ["S3cret!", ""], "acc_note": ["", ""]})

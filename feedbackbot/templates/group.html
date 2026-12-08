@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_accounts.html" import accform with context %}
 {% block title %}{{ label }}｜回饋後台{% endblock %}
 {% block body %}
 <p class="sub"><a href="/admin/units">單位</a> ／ 群組</p>
@@ -35,49 +36,11 @@
   </div>
 </div>
 
-{% macro accrow(a) %}
-  <div class="accrow">
-    <select name="acc_sys" aria-label="系統">
-      <option value="">（不指定系統）</option>
-      {% for sid, sname in sys_options %}<option value="{{ sid }}" {{ 'selected' if sid == a.system_id }}>{{ sname }}</option>{% endfor %}
-    </select>
-    <input type="text" name="acc_user" value="{{ a.account or '' }}" placeholder="帳號" aria-label="帳號" autocomplete="off">
-    <span class="pw"><input type="password" name="acc_pw" value="{{ a.password or '' }}" placeholder="密碼" aria-label="密碼" autocomplete="new-password">
-      <button type="button" onclick="togglePw(this)" title="顯示／隱藏密碼">👁</button></span>
-    <input type="text" name="acc_note" value="{{ a.note or '' }}" placeholder="備註（登入網址、身分…）" aria-label="備註" autocomplete="off">
-  </div>
-{% endmacro %}
 <h2 id="accounts">系統帳號密碼</h2>
 <div class="card">
-  <p class="sub" style="margin:0 0 8px">這個單位登入各系統用的帳號密碼（測試、協助客戶時使用）。只在後台顯示，不會送給 AI、不會出現在報表或公告。帳號和密碼都清空再儲存＝刪除那一列。</p>
-  <form method="post" action="/admin/groups/{{ g.id }}/accounts" id="accform">
-    {% set have = accounts | map(attribute='system_id') | list %}
-    {% for a in accounts %}{{ accrow(a) }}{% endfor %}
-    {% for sid in (g.systems or []) if sid not in have %}{{ accrow({'system_id': sid}) }}{% endfor %}
-    {% if not accounts and not g.systems %}{{ accrow({}) }}{% endif %}
-    <template id="accnew">{{ accrow({'system_id': (g.systems or [''])[0]}) }}</template>
-    <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
-      <button type="button" onclick="addAcc()">＋ 再加一組帳號</button>
-      <button class="primary">儲存帳號密碼</button>
-    </div>
-  </form>
+  <p class="sub" style="margin:0 0 8px">這個單位登入各系統用的帳號密碼（測試、協助客戶時使用）。只在後台顯示，不會送給 AI、不會出現在報表或公告。帳號和密碼都清空再儲存＝刪除那一列。也可以直接在「單位」列表上編輯。</p>
+  {{ accform(g, accounts) }}
 </div>
-<style>
-  .accrow { display:flex; gap:6px; flex-wrap:wrap; align-items:center; padding:6px 0; border-bottom:1px solid var(--grid); }
-  .accrow select, .accrow input { min-width:0; }
-  .accrow select { flex:1 1 180px; }
-  .accrow > input[name=acc_user] { flex:1 1 140px; }
-  .accrow .pw { display:flex; gap:4px; flex:1 1 160px; }
-  .accrow .pw input { flex:1; min-width:0; }
-  .accrow > input[name=acc_note] { flex:2 1 200px; }
-</style>
-<script>
-  function togglePw(b) { const i = b.previousElementSibling; i.type = i.type === 'password' ? 'text' : 'password'; }
-  function addAcc() {
-    const t = document.getElementById('accnew');
-    t.parentNode.insertBefore(t.content.cloneNode(true), t);
-  }
-</script>
 
 <h2>這個群組反映的問題</h2>
 <div class="card scroll">

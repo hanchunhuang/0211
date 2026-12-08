@@ -85,6 +85,15 @@ a.primary:hover { text-decoration: none; opacity: .9; }
 .quote { border-left: 3px solid var(--border); padding-left: 10px; color: var(--text-2); }
 pre.report { white-space: pre-wrap; word-break: break-word; font: 13px/1.6 ui-monospace, Menlo, Consolas, monospace; }
 .empty { color: var(--text-3); padding: 12px 0; }
+.accrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--grid); }
+.accrow select, .accrow input { min-width: 0; }
+.accrow select { flex: 1 1 180px; }
+.accrow > input[name=acc_user] { flex: 1 1 140px; }
+.accrow .pw { display: flex; gap: 4px; flex: 1 1 140px; }
+.accrow .pw input { flex: 1; min-width: 0; }
+.accrow > input[name=acc_note] { flex: 2 1 220px; }
+dialog.acc { width: min(760px, 94vw); border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); padding: 16px; }
+dialog.acc::backdrop { background: rgba(0,0,0,.35); }
 .pager { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
 </style>
 </head>
@@ -103,5 +112,8 @@ pre.report { white-space: pre-wrap; word-break: break-word; font: 13px/1.6 ui-mo
   {% if nav != 'login' %}<form method="post" action="/admin/logout" style="margin-left:auto"><button>登出</button></form>{% endif %}
 </div></header>
 <main>{% block body %}{% endblock %}</main>
+<script>
+function addAcc(b) { const t = b.closest('form').querySelector('template'); t.parentNode.insertBefore(t.content.cloneNode(true), t); }
+</script>
 </body>
 </html>

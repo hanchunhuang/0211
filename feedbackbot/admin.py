@@ -23,6 +23,7 @@ from urllib.parse import quote, unquote, urlparse
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
 
 from . import fixreport, pipeline
 from .db import CLOSED
@@ -51,6 +52,16 @@ def _fmt_time(iso: str | None) -> str:
 TEMPLATES.env.filters["t"] = _fmt_time
 # 系統名稱只取括號前的主要名稱（列表比較不擠），完整名稱放在滑鼠提示
 TEMPLATES.env.filters["shortname"] = lambda n: re.split(r"[（(]", n or "", maxsplit=1)[0].strip() or n
+
+
+def _linkify(text: str) -> Markup:
+    """跳脫後把 http(s) 網址變成可點的連結（新分頁開啟）。"""
+    out = str(escape(text or ""))
+    return Markup(re.sub(r"https?://[^\s<>\"']+",
+                         lambda m: f'<a href="{m.group(0)}" target="_blank" rel="noopener noreferrer">{m.group(0)}</a>', out))
+
+
+TEMPLATES.env.filters["linkify"] = _linkify
 TEMPLATES.env.filters["fromjson"] = lambda s: json.loads(s) if s else None
 
 
@@ -227,7 +238,8 @@ def build_router(get_bot: Callable) -> APIRouter:
                  for sid, user, pw, note in zip(*cols)]
         if not bot.db.set_group_accounts(gid, items, bot.now()):
             raise HTTPException(404)
-        return back(f"/admin/groups/{gid}#accounts")
+        nxt = str(form.get("next") or "")
+        return back(_safe_next(nxt) if nxt else f"/admin/groups/{gid}#accounts")
 
     @r.post("/groups/{gid}/mode")
     def set_mode(gid: str, mode: str = Form(...)):
