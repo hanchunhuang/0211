@@ -24,14 +24,19 @@
 {% if rep.units and not group %}
 <h2>各單位總表</h2>
 <div class="card scroll"><table>
-  <tr><th>單位</th><th class="n">提出</th><th class="n">解決</th><th class="n">目前未解決（累計）</th></tr>
-  {% for u in rep.units %}<tr{% if u.excluded %} class="sub"{% endif %}><td class="nowrap"><a href="#u-{{ u.id }}">{{ u.label }}</a>{% if u.excluded %} <span class="pill">不收集・不統計</span>{% endif %}</td><td class="n">{{ u.asked | length }}</td>
-    <td class="n">{{ u.solved | length }}</td><td class="n">{{ u.open }}</td></tr>{% endfor %}
+  <tr><th>單位</th><th class="n">訊息</th><th class="n">提出</th><th class="n">解決</th><th class="n">目前未解決（累計）</th><th>說明</th></tr>
+  {% for u in rep.units %}{% set has = u.asked or u.solved %}<tr{% if u.excluded or not has %} class="sub"{% endif %}>
+    <td class="nowrap">{% if has %}<a href="#u-{{ u.id }}">{{ u.label }}</a>{% else %}{{ u.label }}{% endif %}{% if u.excluded %} <span class="pill">不收集・不統計</span>{% endif %}</td>
+    <td class="n">{% if u.msgs is none %}—{% elif u.msgs %}<a href="/admin/messages?group={{ u.id }}">{{ u.msgs }}</a>{% else %}0{% endif %}</td>
+    <td class="n">{{ u.asked | length }}</td><td class="n">{{ u.solved | length }}</td><td class="n">{{ u.open }}</td>
+    <td class="sub">{% if u.excluded %}{% elif u.pending %}有 {{ u.pending }} 則訊息還沒整理（晚上 23:30 或私訊 /today）
+      {% elif u.msgs and not u.asked %}有訊息，但沒有整理出問題（多半是聊天、說明、不是系統回饋）
+      {% elif not u.msgs and not has %}這段期間沒有訊息{% endif %}</td></tr>{% endfor %}
 </table></div>
 {% endif %}
 
 {% if rep.units | selectattr('excluded') | list %}<p class="sub">標「不收集・不統計」的群組列在最後，只供參考，不算進上面的數字。</p>{% endif %}
-{% for u in rep.units if not (u.excluded and not u.asked and not u.solved and not group) %}
+{% for u in rep.units if group or u.asked or u.solved %}
 <h2 id="u-{{ u.id }}">{{ u.label }}{% if u.excluded %} <span class="pill">不收集・不統計</span>{% endif %}</h2>
 <div class="card scroll" style="margin-bottom:10px">
   <strong>提出的問題（{{ u.asked | length }}）</strong>

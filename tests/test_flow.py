@@ -1101,6 +1101,27 @@ def test_open_issue_lines_keep_full_text(env):
     assert "結尾在這裡" in text and "客戶原話" not in text
 
 
+def test_unit_report_lists_units_without_issues(env):
+    """問題單位報表的總表：有訊息但沒提出問題的單位也要列，並說明原因（還沒整理／沒整理出問題）。"""
+    from feedbackbot.admin import build_unit_report
+    bot, line, client = env
+    post(client, text_ev(GA, "U1", "大家好，今天天氣不錯"))
+    bot.db.upsert_group(GB, datetime(2026, 11, 1, tzinfo=TZ), "乙公司")      # 收集中但這個月沒訊息
+    now = datetime(2026, 11, 25, 10, 0, tzinfo=TZ)
+    rep = build_unit_report(bot.db, bot.systems, now, "month", "2026-11")
+    ua = next(u for u in rep["units"] if u["id"] == GA)
+    assert ua["msgs"] == 1 and ua["pending"] == 1 and not ua["asked"]
+    assert any(u["id"] == GB and u["msgs"] == 0 for u in rep["units"])
+    assert rep["n_units"] == 0
+    bot.s.admin_web_password = "pw"
+    client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
+    html = client.get("/admin/unit-report?period=month&date=2026-11").text
+    assert "各單位總表" in html and "還沒整理" in html and "這段期間沒有訊息" in html
+    bot.db.mark_processed([m["id"] for rows in bot.db.unprocessed_messages().values() for m in rows])
+    html = client.get("/admin/unit-report?period=month&date=2026-11").text
+    assert "沒有整理出問題" in html
+
+
 def test_issue_check_report_from_latest_code(env):
     """用最新程式比對問題：複製指令 → Claude Code 產生問題檢查報告 → 上傳後已解決的標記完成、其他顯示檢查結果。"""
     from feedbackbot import fixreport

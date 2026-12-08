@@ -1056,9 +1056,13 @@ def build_unit_report(db, systems, now: datetime, period: str, date: str, group:
                                "assignee": i.get("assignee") or ""})
         still_open = sum(1 for iid in my_issue_ids if issues[iid]["status"] not in CLOSED)
         excluded = bool(g.get("excluded"))
-        if asked or solved or group or excluded:       # 不收集的群組也列（放最後、標記不統計）
+        collecting = bool(g.get("active")) and not excluded
+        # 收集中的單位一律列（沒提問也列，才看得出「有訊息但沒整理出問題」）；不收集的放最後、標記不統計
+        if asked or solved or group or excluded or collecting:
+            msgs = db.count_messages_between(g["id"], start, end) if not excluded else 0
+            pending = db.count_messages(group_id=g["id"], unprocessed=True) if msgs and not asked else 0
             units.append({"id": g["id"], "label": db.group_label(g["id"]), "asked": sorted(asked, key=lambda x: x["date"]),
-                          "solved": solved, "open": still_open, "excluded": excluded})
+                          "solved": solved, "open": still_open, "excluded": excluded, "msgs": msgs, "pending": pending})
     # 問題頁「➕ 新增問題」沒有指定單位的：另列一個「手動新增」
     if not group or group == MANUAL_UNIT:
         asked, solved = [], []
@@ -1081,7 +1085,7 @@ def build_unit_report(db, systems, now: datetime, period: str, date: str, group:
                          and not db.issue_groups(i["id"]))
         if asked or solved or group:
             units.append({"id": MANUAL_UNIT, "label": "手動新增（未指定單位）", "asked": sorted(asked, key=lambda x: x["date"]),
-                          "solved": solved, "open": still_open, "excluded": False})
+                          "solved": solved, "open": still_open, "excluded": False, "msgs": None, "pending": 0})
     units.sort(key=lambda u: (u["excluded"], -len(u["asked"]), u["label"]))
     counted = [u for u in units if not u["excluded"]]
     return {"period": period, "key": key, "start": start, "end": end, "units": units,

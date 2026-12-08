@@ -215,6 +215,11 @@ class DB:
         where += [("created_at", ">=", start), ("created_at", "<", end)]
         return sorted(self.s.find("messages", where), key=lambda m: m["id"])
 
+    def count_messages_between(self, group_id: str, start: str, end: str) -> int:
+        """某群組在 [start, end) 期間的訊息數（日期字串 YYYY-MM-DD 即可比較）。"""
+        return self.s.count("messages", [("group_id", "==", group_id), ("created_at", ">=", start),
+                                         ("created_at", "<", end)])
+
     def count_messages_in_month(self, group_ids: list[str], month: str) -> int:
         start, end = self.month_range(month)
         return sum(self.s.count("messages", [("group_id", "==", g), ("created_at", ">=", start), ("created_at", "<", end)])
