@@ -21,6 +21,7 @@
 .acts { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .row > .acts { flex: none; justify-content: flex-end; }
 .acts form { margin: 0; }
+.stsel select { font-size: 12.5px; padding: 2px 6px; max-width: 13em; }
 .acts button, .acts a.btn { font-size: 12.5px; padding: 2px 8px; line-height: 1.6; }
 .box .acts, .draft .acts { margin-top: 6px; }
 a.btn { display: inline-block; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--surface); }
@@ -93,7 +94,7 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
 </details>
 {% if checked %}<div class="card" style="margin-bottom:10px;border-color:var(--good)">✅ 問題檢查報告已套用：判斷已解決的問題已標記完成（在「待公告」可以產生公告），其他問題下方顯示 🔍 檢查結果。</div>{% endif %}
 <div class="sub" style="margin-bottom:8px">🔄 想知道哪些問題已經被最新程式解掉？到「<a href="/admin/daily">每日更新</a>」看比對結果（在 Mac 執行 <code>david_sync.py</code>）。</div>
-<p class="sub" style="margin:0">流程：<b>待處理</b> →（📋 複製給 Claude 修改）→ <b>✅ 回報處理結果</b> → <b>待公告</b> → 📣 產生公告、發送到群組 → <b>已完成</b>。不需要處理的，勾選後按下方「🚫 勾選的都不處理」。</p>
+<p class="sub" style="margin:0">流程：<b>待處理</b> →（📋 複製給 Claude 修改）→ <b>✅ 回報處理結果</b> → <b>待公告</b> → 📣 產生公告、發送到群組 → <b>已完成</b>。每個問題右邊的「狀態 ▾」可以隨時改（處理中、已完成不用公告、不處理…，按錯也能改回來）；也可以勾選多個一次改。</p>
 
 {% for d in board.day_list %}
 <div class="day"><h2>{{ d.label }}</h2><span class="sub">{{ d['items'] | length }} 個問題{% if d.need %}・需要處理 {{ d.need }}{% endif %}</span>
@@ -115,26 +116,28 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
         <span class="copied" id="c{{ i.id }}" hidden>已複製 ✓</span>
         <button type="button" class="primary" onclick="copyBrief({{ i.id }}, this)" title="複製給 Claude 的修改說明">📋 複製給 Claude</button>
         <button type="button" onclick="toggleBox('r{{ i.id }}')">✅ 回報</button>
-        {% if i.stage == 'todo' %}
-        <form method="post" action="/admin/issues/{{ i.id }}/status"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
-          <button name="action" value="start" title="標記處理中">🔧</button></form>
-        {% endif %}
-        <form method="post" action="/admin/issues/{{ i.id }}/status"><input type="hidden" name="next" value="{{ here }}">
-          <button name="action" value="wontfix" class="danger" title="不處理">🚫</button></form>
         <textarea id="b{{ i.id }}" hidden readonly>{{ i.brief }}</textarea>
       {% elif i.stage == 'fixed' %}
         {% if not i.drafts %}
         <form method="post" action="/admin/issues/{{ i.id }}/announce"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
           <button class="primary">📣 產生群組公告</button></form>
         {% endif %}
-        <form method="post" action="/admin/issues/{{ i.id }}/status" onsubmit="return confirm('改回待處理？')"><input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
-          <button name="action" value="reopen" title="改回待處理">↩</button></form>
       {% elif i.stage == 'announced' %}
         <span class="sub">✓ {% if i.sent_groups %}已公告{% else %}已完成{% endif %}</span>
-      {% elif i.stage == 'wontfix' %}
-        <form method="post" action="/admin/issues/{{ i.id }}/status"><input type="hidden" name="next" value="{{ here }}">
-          <button name="action" value="reopen">↩ 改回待處理</button></form>
       {% endif %}
+        <form method="post" action="/admin/issues/{{ i.id }}/status" class="stsel">
+          <input type="hidden" name="next" value="{{ here }}#i{{ i.id }}">
+          <select name="action" aria-label="改狀態 #{{ i.id }}" title="改狀態（按錯也可以在這裡改回來）"
+                  onchange="stChange(this, {{ i.id }}, '{{ i.stage }}')">
+            <option value="" selected>狀態：{{ STAGES[i.stage] }} ▾</option>
+            {% if i.stage != 'todo' %}<option value="reopen">↩ 改回待處理</option>{% endif %}
+            {% if i.stage != 'doing' %}<option value="start">🔧 處理中</option>{% endif %}
+            {% if i.stage in ('todo', 'doing') %}<option value="report">✅ 已解決，要公告（填怎麼改的）</option>{% endif %}
+            {% if i.stage == 'announced' and not i.sent_groups %}<option value="fixed">📣 改回待公告</option>{% endif %}
+            {% if i.stage != 'announced' %}<option value="done">✔️ 已完成，不用公告</option>{% endif %}
+            {% if i.stage != 'wontfix' %}<option value="wontfix">🚫 不處理</option>{% endif %}
+          </select>
+        </form>
       </div>
     </div>
 
@@ -185,6 +188,7 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
   <b id="nsel">0</b> 個已勾選
   <button name="action" value="wontfix" class="danger">🚫 勾選的都不處理</button>
   <button name="action" value="start">🔧 勾選的都處理中</button>
+  <button name="action" value="done">✔️ 勾選的都已完成（不用公告）</button>
   <button type="button" onclick="clearSel()">取消勾選</button>
 </form>
 {% endif %}
@@ -213,6 +217,14 @@ if (bulk) bulk.addEventListener('submit', function (e) {
   var n = document.getElementById('nsel').textContent;
   if (e.submitter && e.submitter.value === 'wontfix' && !confirm(n + ' 個問題都標記為「不處理」？')) e.preventDefault();
 });
+function stChange(sel, id, stage) {
+  var v = sel.value;
+  if (!v) return;
+  if (v === 'report') { sel.value = ''; toggleBox('r' + id); return; }
+  if (v === 'reopen' && (stage === 'fixed' || stage === 'announced')
+      && !confirm('改回待處理會清掉「怎麼改的」等處理結果，確定？')) { sel.value = ''; return; }
+  sel.form.submit();
+}
 function toggleBox(id) { var d = document.getElementById(id); d.open = !d.open; if (d.open) d.querySelector('textarea').focus(); }
 function copyBrief(id, btn) {
   var t = document.getElementById('b' + id).value;

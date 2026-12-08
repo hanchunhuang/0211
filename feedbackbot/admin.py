@@ -675,7 +675,7 @@ def build_router(get_bot: Callable) -> APIRouter:
 
     @r.post("/issues/bulk")
     def issues_bulk(ids: list[int] = Form([]), action: str = Form(...), next: str = Form("")):
-        """問題頁勾選多個問題，一次標記「不處理」或「處理中」。"""
+        """問題頁勾選多個問題，一次標記「不處理」「處理中」或「已完成（不用公告）」。"""
         bot = get_bot()
         for iid in ids:
             i = bot.db.issue(iid)
@@ -685,6 +685,8 @@ def build_router(get_bot: Callable) -> APIRouter:
                 pipeline.resolve_issue(bot.db, iid, "", "", bot.now(), status="wontfix")
             elif action == "start" and i["status"] != "in_progress":
                 bot.db.update_issue(iid, bot.now(), status="in_progress")
+            elif action == "done":
+                pipeline.finish_quietly(bot.db, iid, bot.now())
         return back(_safe_next(next) if next else "/admin/issues")
 
     @r.post("/issues/{iid}/status")
@@ -692,12 +694,21 @@ def build_router(get_bot: Callable) -> APIRouter:
         bot = get_bot()
         if not bot.db.issue(iid):
             raise HTTPException(404)
+        i = bot.db.issue(iid)
         if action == "reopen":
             pipeline.reopen_issue(bot.db, iid, bot.now())
         elif action == "start":
+            if i["status"] in ("resolved", "wontfix"):     # 從已完成／不處理改回處理中：先清掉結案資料
+                pipeline.reopen_issue(bot.db, iid, bot.now())
             bot.db.update_issue(iid, bot.now(), status="in_progress")
         elif action == "wontfix":
             pipeline.resolve_issue(bot.db, iid, note.strip(), "", bot.now(), status="wontfix")
+        elif action == "done":                            # 已完成、不用公告
+            if i["status"] == "wontfix":
+                pipeline.reopen_issue(bot.db, iid, bot.now())
+            pipeline.finish_quietly(bot.db, iid, bot.now(), note.strip())
+        elif action == "fixed" and i["status"] == "resolved":   # 已完成 → 改回待公告
+            bot.db.update_issue(iid, bot.now(), announced_at=None)
         return back(_safe_next(next) if next else f"/admin/issues/{iid}")
 
     # ------------------------------------------------------------ 公告

@@ -103,7 +103,8 @@ marked（公告頁「只標記已公告」的紀錄：`pipeline.record_marked`�
 問題依「最近回報日期」分天顯示，每天標示幾個問題、幾個需要處理。每個問題算出階段：
 待處理（open／collected／analyzed）→ 處理中（in_progress）→ 待公告（resolved 但還有相關群組沒發送／略過）→ 已完成；另有「不處理」（wontfix）。
 上方階段按鈕附數量，預設「需要處理」（待處理＋處理中＋待公告）、最近 30 天。每列的快速按鈕：
-📋 複製給 Claude（`pipeline.fix_prompt`，含修改回報範本）、✅ 回報處理結果（怎麼改的／在哪裡）、🔧 處理中、🚫 不處理、
+📋 複製給 Claude（`pipeline.fix_prompt`，含修改回報範本）、✅ 回報處理結果（怎麼改的／在哪裡）、
+「狀態 ▾」選單（`/admin/issues/{id}/status`，任何階段都能改、按錯可改回：reopen 待處理／start 處理中／done 已完成不用公告＝`pipeline.finish_quietly`／fixed 改回待公告／wontfix 不處理；勾選多個也可一次改）、
 📣 產生群組公告（`/admin/issues/{id}/announce`，會用 Claude）、草稿直接 📤 發送到群組／略過。
 這些表單都帶 `next`（經 `_safe_next` 只允許 `/admin` 開頭）讓動作後回到列表。
 上方「➕ 新增問題」（`/admin/issues/new`）：勾選系統（每個系統各建一個問題，`manual=1`）、可選提出的單位（有選才會建一筆 feedback 連到該群組）。

@@ -1068,6 +1068,41 @@ def test_issue_board_by_date_with_quick_actions(env, monkeypatch):
     assert f"#{b} " in html
 
 
+def test_issue_status_select_and_undo(env):
+    """問題頁每列的「狀態」選單：處理中按錯可以改回、已完成不用公告、從已完成改回待公告／處理中。"""
+    bot, line, client = env
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"), text_ev(GA, "U3", "可以加庫存提醒嗎"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    bot.now = lambda: datetime(2026, 11, 22, 10, 0, tzinfo=TZ)
+    a, b = issue_by_title(bot, "匯出缺出貨日期")["id"], issue_by_title(bot, "低庫存提醒")["id"]
+    bot.s.admin_web_password = "pw"
+    h = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=h)
+    html = client.get("/admin/issues").text
+    assert f'aria-label="改狀態 #{a}"' in html and "✔️ 已完成，不用公告" in html
+
+    def st(iid, action):
+        client.post(f"/admin/issues/{iid}/status", data={"action": action, "next": "/admin/issues"}, headers=h)
+        return bot.db.issue(iid)
+
+    assert st(a, "start")["status"] == "in_progress"
+    assert st(a, "reopen")["status"] in ("open", "analyzed")         # 按錯處理中 → 改回待處理
+    i = st(a, "done")
+    assert i["status"] == "resolved" and i["announced_at"]           # 已完成、不用公告
+    board = client.get("/admin/issues?stage=announced&days=all").text
+    assert f"#{a} " in board
+    pipeline.prepare_announcements(bot.db, bot.llm, bot.s, bot.now(), systems=bot.systems)
+    assert not [x for x in bot.db.announcements() if a in json.loads(x["issue_ids"]) and x["status"] == "draft"]
+    i = st(a, "fixed")
+    assert i["status"] == "resolved" and not i.get("announced_at")   # 改回待公告
+    i = st(a, "start")
+    assert i["status"] == "in_progress" and not i.get("resolved_at")  # 已完成 → 處理中：清掉結案資料
+    assert st(b, "wontfix")["status"] == "wontfix"
+    assert st(b, "done")["status"] == "resolved"                     # 不處理 → 已完成
+    client.post("/admin/issues/bulk", data={"ids": [a], "action": "done"}, headers=h)
+    assert bot.db.issue(a)["announced_at"]
+
+
 def test_issue_board_bulk_wontfix(env):
     """問題頁勾選多個問題，一次標記不處理（已結案的不受影響）。"""
     bot, line, client = env

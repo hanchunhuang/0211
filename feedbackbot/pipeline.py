@@ -1186,6 +1186,19 @@ def unmake_manual(db: DB, issue_id: int, now: datetime, author: str = "") -> boo
     return True
 
 
+def finish_quietly(db: DB, issue_id: int, now: datetime, note: str = "") -> bool:
+    """直接標記「已完成」、不用公告（例如只是詢問、已經回覆過、或判斷已經好了）：
+    狀態改為已解決並記 announced_at，不會再產生公告草稿，也不會停在「待公告」。"""
+    i = db.issue(issue_id)
+    if not i:
+        return False
+    if i["status"] != "resolved":
+        resolve_issue(db, issue_id, note or i.get("resolution_note") or "", i.get("resolution_location") or "", now)
+    db.update_issue(issue_id, now, announced_at=now.isoformat())
+    mark_announced(db, [issue_id], [], now)
+    return True
+
+
 def reopen_issue(db: DB, issue_id: int, now: datetime) -> bool:
     i = db.issue(issue_id)
     if not i:
