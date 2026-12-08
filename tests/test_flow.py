@@ -1088,6 +1088,19 @@ def test_issue_board_bulk_wontfix(env):
     assert client.post("/admin/issues/bulk", data={"ids": [b], "action": "wontfix"}).status_code == 403   # 跨站擋下
 
 
+def test_open_issue_lines_keep_full_text(env):
+    """下載給 Claude 的未解決問題：描述不在 120 字截斷、和摘要重複的客戶原話不再列。"""
+    bot, line, client = env
+    now = datetime(2026, 12, 8, 10, 0, tzinfo=TZ)
+    long = "收案日期畫面與匯出不同，" * 20 + "結尾在這裡"
+    iid = bot.db.create_issue("收案日期不一致", "bug", long, None, now, bot.systems.ids()[0])
+    fid = bot.db.add_feedback(group_id=GA, system_id=bot.systems.ids()[0], kind="bug", title="收案日期不一致",
+                              detail=long, reporter="小王", severity=None, digest_date="2026-12-08", message_ids=[], now=now)
+    bot.db.link_feedback(fid, iid)
+    text = "\n".join(pipeline._issue_lines(bot.db, [bot.db.issue(iid)]))
+    assert "結尾在這裡" in text and "客戶原話" not in text
+
+
 def test_issue_check_report_from_latest_code(env):
     """用最新程式比對問題：複製指令 → Claude Code 產生問題檢查報告 → 上傳後已解決的標記完成、其他顯示檢查結果。"""
     from feedbackbot import fixreport

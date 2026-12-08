@@ -842,11 +842,24 @@ def _issue_lines(db: DB, issues: list[dict]) -> list[str]:
             by_issue.setdefault(f["issue_id"], []).append(f)
     if not issues:
         return ["（沒有）"]
+    def cut(text: str, n: int) -> str:
+        text = " ".join((text or "").split())
+        return text if len(text) <= n else text[:n].rstrip() + "…"
+
     lines = []
     for i in issues:
-        lines.append(f"- #{i['id']} {i['title']}：{(i.get('summary') or '')[:120]}")
-        for f in by_issue.get(i["id"], [])[:3]:
-            lines.append(f"  - 客戶原話：{(f.get('detail') or '')[:120]}")
+        summary = cut(i.get("summary") or "", 500)
+        lines.append(f"- #{i['id']} {i['title']}" + (f"：{summary}" if summary else ""))
+        shown = 0
+        for f in by_issue.get(i["id"], []):
+            detail = cut(f.get("detail") or "", 400)
+            # 和摘要幾乎一樣、或和標題一樣的原話不再重複列
+            if not detail or detail[:40] in summary or detail[:40] in i["title"]:
+                continue
+            lines.append(f"  - 客戶原話：{detail}")
+            shown += 1
+            if shown >= 3:
+                break
     return lines
 
 
