@@ -52,7 +52,7 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 | `feedbackbot/config.py` | 所有設定（環境變數） |
 | `feedbackbot/line_api.py` | LINE Messaging API（簽章驗證、回覆、推播、群組名稱、下載截圖） |
 | `feedbackbot/cli.py` | 命令列：`python -m feedbackbot serve|digest|announce|check|…` |
-| `tools/david_sync.py` | 在 Eva 的 Mac 上手動執行（不部署）：git pull `~/workspace/` 各系統 → Claude Code 唯讀比對 → 上傳「# 每日更新報告」。只用 Python 內建模組（macOS 內建 python3 3.9 要能跑） |
+| `tools/david_sync.py` | 在 Eva 的 Mac 上手動執行（不部署）：把 `~/workspace/` 各系統更新到 Bitbucket 最新 master → Claude Code 唯讀比對 → 補「更新到 Bitbucket」時間 → 上傳「# 每日更新報告」。只用 Python 內建模組（macOS 內建 python3 3.9 要能跑） |
 | `systems.json` | 系統清單：代號、名稱、說明、關鍵字、Bitbucket repo（不含密碼）、選填 `products`（子系統，公告分段用） |
 | `tests/test_flow.py` | 端對端測試（假的 LINE 與假的 Claude） |
 
@@ -63,7 +63,7 @@ Cloud Scheduler：23:30 POST /tasks/digest、09:00 POST /tasks/announce（帶 X-
 | `groups` | id＝LINE groupId；`name`（LINE 群組名）、`company`（中心名稱，未設定時＝群組名）、`center_set`、`systems`（使用的系統）、`excluded`（不收集）、`summary_only`（只歸納不發公告）、`active`、`msg_count`、`last_msg_at` |
 | `messages` | 流水號 id；`group_id`、`display_name`、`kind`（text／image／file）、`text`、`image_ref`、`created_at`、`processed` |
 | `feedback` | 從訊息萃取的回饋；`group_id`、`issue_id`、`system_id`、`kind`、`title`、`detail`、`reporter`、`asked_at`（實際提問時間，報表用）、`digest_date` |
-| `issues` | 問題；`manual`（手動新增）、`product`（子系統）、`announced_at`（整批標記已公告）、`fixed_by`／`fixed_on`、`system_id`、`status`（open 待處理／collected 已歸納／analyzed／in_progress 處理中／resolved／wontfix／merged）、`status_changed_at`、`resolution_note`（怎麼改的）、`resolution_location`（在哪裡）、`resolved_at`、`notes`（協作備註 JSON）、`code_check`（最新程式檢查結果 JSON）、`merged_into` |
+| `issues` | 問題；`manual`（手動新增）、`product`（子系統）、`announced_at`（整批標記已公告）、`fixed_by`／`fixed_on`／`pushed_at`（更新到 Bitbucket 的時間）、`system_id`、`status`（open 待處理／collected 已歸納／analyzed／in_progress 處理中／resolved／wontfix／merged）、`status_changed_at`、`resolution_note`（怎麼改的）、`resolution_location`（在哪裡）、`resolved_at`、`notes`（協作備註 JSON）、`code_check`（最新程式檢查結果 JSON）、`merged_into` |
 | `announcements` | 公告草稿；`status`：draft／sent／skipped（管理者略過＝不再提醒）／replaced（重複草稿自動作廢）／failed／
 marked（公告頁「只標記已公告」的紀錄：`pipeline.record_marked`，勾了群組就每群組一筆，沒勾 `group_id` 空白；附 `features`、`author`；和 sent 一樣算該群組已公告）。已有待發草稿的問題不會再產生新草稿（`pending_issue_ids`）；`pipeline.dedupe_drafts` 每個群組只留涵蓋最多問題的草稿（開問題頁、公告頁、略過、發送前都會執行） |
 | `changes` | 系統修改紀錄（修改回報、更新報告、手動完成、每日更新 `kind: daily`） |
@@ -126,13 +126,21 @@ marked（公告頁「只標記已公告」的紀錄：`pipeline.record_marked`�
 
 ## 每日更新（主要流程：`tools/david_sync.py` → `/sync/*` → `pipeline.apply_daily_report`）
 
-Eva 手動在 Mac 執行 `python3 ~/feedback-bot/tools/david_sync.py`（`--check` 只檢查資料夾能否 git pull）。工具用 origin 網址（`git config remote.origin.url`，
-不要用 `get-url`，會被 insteadOf 改寫）對應 `systems.json` 的 `repo`；`git pull --ff-only`；有新 commit 或有還沒用最新版比對過的問題（`unchecked`）
-才呼叫 `claude -p`（只允許 Read/Grep/Glob/git log/show/diff/blame），否則上傳「無更新」報告。上傳密碼沿用 `task-token`（工具用 Mac 的 gcloud 取得）。
+Eva 手動在 Mac 執行 `python3 ~/feedback-bot/tools/david_sync.py`（`--check` 只列出每套系統狀態與執行時會做什麼，不改資料夾）。工具用 origin 網址（`git config remote.origin.url`，
+不要用 `get-url`，會被 insteadOf 改寫）對應 `systems.json` 的 `repo`；David 有、本機沒有的系統自動 `git clone`（網址照現有資料夾的格式，`--no-clone` 關閉）。
+**比對一律以 Bitbucket 主分支（`origin/HEAD`，通常 `origin/master`）為準，不看資料夾目前在哪個分支**（踩過的坑：資料夾修完 #47 停在已合併的 fix 分支，
+`git pull` 只更新那個分支，連續幾天報「無更新」、漏掉 master 上 20 個 commit）：`git fetch --prune` →
+停在已合併進 master 的分支且沒有未 commit 修改 → 自動切回 master；開發中的分支不動、只提醒；所有追蹤遠端的分支只做快轉（不合併）→
+資料夾不是「乾淨的最新 master」時，Claude Code 在 `~/.david-sync/worktrees/{系統}`（detached worktree）比對。
+比對起點＝上次版本（不在 master 上就用分岔點；第一次看最近 14 天）。有新 commit 或有還沒用最新版比對過的問題（`unchecked`）
+才呼叫 `claude -p`（只允許 Read/Grep/Glob/git log/show/diff/blame），否則上傳「無更新」報告。
+分類規則（`pipeline._CLASSIFY_RULES`）：每個 commit 都要歸類，對應收集的問題 → 已解決／部分解決；不是收集的問題、使用者感覺得到的 → 新功能（修錯誤寫「修正：…」）；
+使用者感覺不到的 → 其他修改。報告每項的「更新到 Bitbucket」（`pushed_at`）由工具依 commit 算（`landed_at`：直接推上 master＝commit 時間、經由合併＝合併 commit 時間，
+Asia/Taipei），存在 issue 的 `pushed_at`、`daily_updates` 各項，後台顯示 ⬆️；協作夥伴的 Claude 照 `_PUSHED_HOWTO` 自己算。上傳密碼沿用 `task-token`（工具用 Mac 的 gcloud 取得）。
 伺服器端點（帶 `X-Task-Token`）：`GET /sync/status`、`GET /sync/prompt/{系統}?since=&head=`（`pipeline.daily_prompt`）、`POST /sync/report`。
 套用：已解決 → 直接 `resolve_issue`（進入待公告）＋備註；部分解決 → 備註；其他未解決問題記下 `code_check.version`；
 新功能／其他修改依日期存進 `daily_updates`；`kv last_update_commit:{系統}` 更新成這次的版本（系統紀錄頁的同步點也跟著更新）。
-每項可附「修改人」「修改日期」（照 commit 作者與日期），存在 issue 的 `fixed_by`／`fixed_on` 與 `daily_updates` 各項，`reopen_issue` 會清掉。
+每項可附「修改人」「修改日期」（照 commit 作者與日期）與「更新到 Bitbucket」，存在 issue 的 `fixed_by`／`fixed_on`／`pushed_at` 與 `daily_updates` 各項，`reopen_issue` 會清掉。
 
 **協作夥伴（不用 Mac 工具）**：「每日更新」頁 ⬇️ 下載 `/admin/daily/issues.md?system=`（`pipeline.team_prompt`：全部或單一系統的未解決問題＋給 Claude 的指示，
 含上次比對版本）→ 夥伴在自己的系統資料夾交給 Claude（會 git pull、只讀）→ 產生 `# 每日更新報告`（一個檔可有多個系統，`fixreport.split_daily`）
@@ -155,7 +163,7 @@ Eva 手動在 Mac 執行 `python3 ~/feedback-bot/tools/david_sync.py`（`--check
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-# 測試一律用 Firestore 模擬器（需要 Java）：firebase emulators:start --only firestore，或直接執行模擬器 jar（port 8085）
+# 測試一律用 Firestore 模擬器（需要 Java 21 以上；Homebrew 的 openjdk@17 跑不動，用 /opt/homebrew/opt/openjdk）：firebase emulators:start --only firestore，或直接執行模擬器 jar（port 8085）
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 ANTHROPIC_API_KEY=dummy python -m pytest -q   # 不呼叫真的 Claude、不連 LINE
 ```
 

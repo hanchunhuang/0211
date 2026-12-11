@@ -404,7 +404,9 @@ _DAILY_SECTIONS = (("已解決", "resolved"), ("部分", "partial"), ("新功能
 _DAILY_KEYS = {"怎麼解": "how", "怎麼改的": "how", "怎麼改": "how", "說明": "how", "在哪裡": "where", "位置": "where",
                "判斷依據": "basis", "原因": "basis", "commit": "commits", "Commit": "commits",
                "修改人": "by", "維修人員": "by", "修改者": "by", "誰改的": "by", "作者": "by",
-               "修改日期": "fixed_at", "維修日期": "fixed_at", "完成日期": "fixed_at"}
+               "修改日期": "fixed_at", "維修日期": "fixed_at", "完成日期": "fixed_at",
+               "更新到 Bitbucket": "pushed_at", "更新到Bitbucket": "pushed_at", "推上 Bitbucket": "pushed_at",
+               "上傳 Bitbucket": "pushed_at", "Bitbucket 時間": "pushed_at"}
 
 
 @dataclass
@@ -471,7 +473,8 @@ def parse_daily(text: str) -> ParsedDaily:
         h3 = re.match(r"^###\s+(.*)$", line)
         if h3 and section:
             heading = h3.group(1).strip()
-            item = {"title": heading, "how": "", "where": "", "basis": "", "commits": [], "by": "", "fixed_at": ""}
+            item = {"title": heading, "how": "", "where": "", "basis": "", "commits": [], "by": "", "fixed_at": "",
+                    "pushed_at": ""}
             if section in ("resolved", "partial"):
                 m = re.match(r"^#?(\d+)\b\s*(.*)$", heading)
                 if not m:
@@ -514,7 +517,7 @@ def parse_daily(text: str) -> ParsedDaily:
     placeholder = re.compile(r"^（[^）]*）$")
     for lst in (rep.resolved, rep.partial, rep.features, rep.others):
         for it in lst:
-            for k in ("how", "where", "basis", "by", "fixed_at"):
+            for k in ("how", "where", "basis", "by", "fixed_at", "pushed_at"):
                 if placeholder.match(it[k]):
                     it[k] = ""
     for lst in ("features", "others"):     # 「（無）」之類的空項目

@@ -35,7 +35,7 @@
     {% if features %}<label><input type="checkbox" onclick="document.querySelectorAll('#batch [name=features]').forEach(c=>c.checked=this.checked)">全選</label>{% endif %}</h3>
   {% for f in features %}
   <div class="it"><input type="checkbox" name="features" value="{{ f.key }}" id="fk{{ loop.index }}">
-    <span class="main"><label for="fk{{ loop.index }}"><b>{{ f.title }}</b></label> <span class="sub">{{ f.date }}{% if f.by %}・👤 {{ f.by }}{% endif %}</span>
+    <span class="main"><label for="fk{{ loop.index }}"><b>{{ f.title }}</b></label> <span class="sub">{{ f.date }}{% if f.by %}・👤 {{ f.by }}{% endif %}{% if f.pushed_at %}・⬆️ {{ f.pushed_at }}{% endif %}</span>
       <select name="fprod:{{ f.key }}" aria-label="{{ f.title }} 屬於哪個系統" class="prod">
         {% set cur = f.system_id ~ ('|' ~ f.product if f.product else '') %}
         {% for g in places %}<optgroup label="{{ g.label }}">{% for v, t in g.opts %}<option value="{{ v }}" {{ 'selected' if v == cur }}>{{ t }}</option>{% endfor %}</optgroup>{% endfor %}</select>

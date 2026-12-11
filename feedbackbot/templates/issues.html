@@ -109,7 +109,7 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
         <a class="title" href="/admin/issues/{{ i.id }}">#{{ i.id }} {{ i.title }}</a>
         <span class="meta">{{ sysname(i.system_id) | shortname }}・{{ KIND_ZH.get(i.kind, i.kind) }}・{% if i.n_groups >= 2 %}<b>共同 {{ i.n_groups }} 家</b>：{% endif %}{{ i.groups | join('、') }}{% if i.n_feedback > 1 %}・{{ i.n_feedback }} 則{% endif %}・{{ i.last_at | t }}{% if i.stage != 'todo' and i.status_at %}・狀態調整 {{ i.status_at | t }}{% endif %}</span>
         {% if i.check and i.stage in ('todo', 'doing') %}<div class="meta"><span class="pill chk-{{ i.check.result }}">🔍 {{ RESULTS.get(i.check.result, '') }}</span> {{ i.check.at | t }}{% if i.check.version %} 版本 {{ i.check.version }}{% endif %}{% if i.check.basis %}：{{ i.check.basis | truncate(80) }}{% endif %}</div>{% endif %}
-        {% if i.stage in ('fixed', 'announced') and i.resolution_note %}<div class="meta">怎麼改的：{{ i.resolution_note }}{% if i.resolution_location %}（{{ i.resolution_location }}）{% endif %}{% if i.fixed_by or i.fixed_on %}・👤 {{ i.fixed_by }} {{ i.fixed_on }}{% endif %}</div>{% endif %}
+        {% if i.stage in ('fixed', 'announced') and i.resolution_note %}<div class="meta">怎麼改的：{{ i.resolution_note }}{% if i.resolution_location %}（{{ i.resolution_location }}）{% endif %}{% if i.fixed_by or i.fixed_on %}・👤 {{ i.fixed_by }} {{ i.fixed_on }}{% endif %}{% if i.pushed_at %}・⬆️ Bitbucket {{ i.pushed_at }}{% endif %}</div>{% endif %}
       </div>
       <div class="acts">
       {% if i.stage in ('todo', 'doing') %}

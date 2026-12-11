@@ -1555,7 +1555,7 @@ def test_manual_issue_and_batch_announcement(env, tmp_path):
 
 
 def test_david_sync_tool_checks_git_folders(tmp_path):
-    """Mac 工具：找出系統資料夾、從 origin 判斷 Bitbucket 位置、檢查能不能 git pull、抽出報告。"""
+    """Mac 工具：找出系統資料夾、從 origin 判斷 Bitbucket 位置、檢查能不能更新、抽出報告。"""
     import importlib.util
     spec = importlib.util.spec_from_file_location("david_sync", Path(__file__).parent.parent / "tools" / "david_sync.py")
     ds = importlib.util.module_from_spec(spec)
@@ -1586,9 +1586,10 @@ def test_david_sync_tool_checks_git_folders(tmp_path):
     assert ds.find_repos(ws) == [a, deep]
     import shutil
     shutil.rmtree(ws / "福氣科技")
-    ok, why = ds.pull_check(a)
-    assert ok and "已是最新" in why
-    # 遠端有新 commit → 可以 pull
+    assert ds.fetch(a)[0]
+    main = ds.main_ref(a)
+    assert main == "origin/master" and "已是最新" in ds.describe(ds.inspect(a, main))
+    # 遠端有新 commit → 會更新
     b = tmp_path / "other"
     _git(tmp_path, "clone", "-q", str(remote), str(b))
     for k, v in (("user.email", "t@example.com"), ("user.name", "t")):
@@ -1597,13 +1598,153 @@ def test_david_sync_tool_checks_git_folders(tmp_path):
     _git(b, "add", "-A")
     _git(b, "commit", "-q", "-m", "feat")
     _git(b, "push", "-q", "origin", "master")
-    ok, why = ds.pull_check(a)
-    assert ok and "1 個新 commit" in why
-    # 兩邊都有新 commit → 不行（需要手動合併）
+    ds.fetch(a)
+    assert "1 個新 commit → 會更新" in ds.describe(ds.inspect(a, main))
+    # 兩邊都有新 commit → 不會合併，提醒手動合併
     (a / "c.txt").write_text("3", encoding="utf-8")
     _git(a, "add", "-A")
     _git(a, "commit", "-q", "-m", "local")
-    ok, why = ds.pull_check(a)
-    assert not ok and "手動合併" in why
+    notes, warns = ds.update_workspace(a, main)
+    assert any("手動合併" in w for w in warns)
     assert ds.extract_report("好的，以下是報告：\n```markdown\n# 每日更新報告\n- 系統：x\n```").startswith("# 每日更新報告\n- 系統：x")
     assert ds.extract_report("沒有報告") == ""
+
+
+def test_daily_report_pushed_at_and_classify_rules(env):
+    """每日更新：commit 都要歸類（不是收集的問題 → 新功能），每項記下「更新到 Bitbucket」的時間並顯示在後台。"""
+    bot, line, client = env
+    bot.s.task_token = "tok"
+    H = {"x-task-token": "tok"}
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    bot.now = lambda: datetime(2026, 12, 11, 9, 0, tzinfo=TZ)
+    export = issue_by_title(bot, "匯出缺出貨日期")
+    sid = export["system_id"]
+    prompt = client.get(f"/sync/prompt/{sid}?since=825b011a&head=9f3e21a", headers=H).text
+    assert "每個 commit 都要歸到報告的某一項" in prompt and "不是收集到的問題" in prompt and "一律列在「新功能」" in prompt
+    assert "- 更新到 Bitbucket：" in prompt and "工具會自動依 commit 填上" in prompt
+    team = pipeline.team_prompt(bot.db, bot.systems, [sid], bot.now())
+    assert "一律列在「新功能」" in team and "--ancestry-path --first-parent" in team   # 夥伴的 Claude 自己算時間
+    md = f"""# 每日更新報告
+- 系統：{sid}
+- 日期：2026-12-11
+- commit 範圍：825b011a..9f3e21a
+- 檢查版本：9f3e21a
+
+## 已解決的問題
+### #{export['id']} 匯出缺出貨日期
+- 怎麼解：匯出 Excel 多了出貨日期欄位
+- 在哪裡：訂單管理 → 匯出 Excel
+- 修改人：becca
+- 修改日期：2026-12-10
+- commit：9f3e21a
+- 更新到 Bitbucket：2026-12-10 15:00
+
+## 新功能
+### 1. 修正：個管員今日動態打不開
+- 說明：點進去不會再出現錯誤畫面
+- commit：06b29c01
+- 更新到 Bitbucket：2026-12-10 11:30
+
+## 其他修改
+### 1. 更新說明文件
+- 說明：補充文件
+- commit：1652e80b
+- 更新到 Bitbucket：（不確定）
+"""
+    r = client.post("/sync/report", content=md.encode("utf-8"), headers=H).json()
+    assert r["ok"] and r["resolved"] == [export["id"]] and r["features"] == 1
+    i = bot.db.issue(export["id"])
+    assert i["pushed_at"] == "2026-12-10 15:00" and i["fixed_by"] == "becca"
+    assert json.loads(i["code_check"])["pushed_at"] == "2026-12-10 15:00"
+    assert any("2026-12-10 15:00 更新到 Bitbucket" in n["text"] for n in json.loads(i["notes"] or "[]"))
+    day = bot.db.daily("2026-12-11", sid)
+    assert day["features"][0]["pushed_at"] == "2026-12-10 11:30" and day["others"][0]["pushed_at"] == ""
+    bot.s.admin_web_password = "pw"
+    origin = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=origin)
+    page = client.get("/admin/daily?month=2026-12").text
+    assert "⬆️ 更新到 Bitbucket：2026-12-10 15:00" in page and "⬆️ 更新到 Bitbucket：2026-12-10 11:30" in page
+    assert "自動切回 master" in page
+    assert "⬆️ 更新到 Bitbucket：2026-12-10 15:00" in client.get(f"/admin/issues/{export['id']}").text
+    assert "⬆️ 2026-12-10 11:30" in client.get("/admin/announcements").text
+    pipeline.reopen_issue(bot.db, export["id"], bot.now())
+    assert not bot.db.issue(export["id"]).get("pushed_at")
+
+
+def test_david_sync_tool_branches_and_pushed_time(tmp_path):
+    """Mac 同步工具：停在已合併的分支會切回 master；開發中的分支不動、改用獨立資料夾比對 Bitbucket 最新 master；
+    補上每項進入 master 的時間（經由合併的算合併時間）。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("david_sync", Path(__file__).parent.parent / "tools" / "david_sync.py")
+    d = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(d)
+    d.WORKTREE_DIR = tmp_path / "wt"
+
+    def sh(cwd, *a, date=None):
+        e = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@x", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@x")
+        if date:
+            e.update(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
+        r = subprocess.run(["git", *a], cwd=cwd, env=e, capture_output=True, text=True)
+        assert r.returncode == 0, (a, r.stderr)
+        return r.stdout.strip()
+
+    def commit(cwd, f, date):
+        (Path(cwd) / f).write_text(f + date)
+        sh(cwd, "add", ".")
+        sh(cwd, "commit", "-qm", f, date=date)
+        return sh(cwd, "rev-parse", "HEAD")
+
+    remote, dev, ws = tmp_path / "remote.git", tmp_path / "dev", tmp_path / "ws"
+    sh(tmp_path, "init", "-q", "--bare", "-b", "master", str(remote))
+    sh(tmp_path, "clone", "-q", str(remote), str(dev))
+    sh(dev, "checkout", "-qb", "master")
+    commit(dev, "a", "2026-12-01T10:00:00+08:00")
+    sh(dev, "push", "-q", "-u", "origin", "master")
+    sh(tmp_path, "clone", "-q", str(remote), str(ws))
+    # 在工作資料夾開分支修問題、推上去，經由合併進 master（像 Bitbucket 的 PR）；之後 master 又有直接推的 commit
+    sh(ws, "checkout", "-qb", "fix/47")
+    fix = commit(ws, "fix", "2026-12-09T08:53:00+08:00")
+    sh(ws, "push", "-q", "-u", "origin", "fix/47")
+    sh(dev, "fetch", "-q")
+    sh(dev, "merge", "-q", "--no-ff", "origin/fix/47", "-m", "Merge PR", date="2026-12-09T15:00:00+08:00")
+    direct = commit(dev, "b", "2026-12-10T11:30:00+08:00")
+    sh(dev, "push", "-q")
+
+    assert d.fetch(ws)[0]
+    main = d.main_ref(ws)
+    assert main == "origin/master"
+    st = d.inspect(ws, main)
+    assert st["will_switch"] and "會自動切回 master" in d.describe(st)
+    notes, warns = d.update_workspace(ws, main)
+    assert not warns and d.current_branch(ws) == "master" and d.rev(ws, "HEAD") == d.rev(ws, main)
+    assert d.compare_dir(ws, main, "x") == (ws, False)              # 資料夾已是最新 master → 直接用
+    assert d.fmt_time(d.landed_at(ws, fix[:8], main)) == "2026-12-09 15:00"     # 合併時間
+    assert d.fmt_time(d.landed_at(ws, direct, main)) == "2026-12-10 11:30"      # 直接推的＝commit 時間
+    assert d.since_version(ws, main, fix[:8]) == (fix[:8], "")
+    assert "第一次比對" in d.since_version(ws, main, "")[1]
+
+    # 正在開發、還沒合併的分支：不切換、不動，master 仍快轉；比對用獨立資料夾
+    sh(ws, "checkout", "-qb", "feature/wip")
+    wip = commit(ws, "wip", "2026-12-10T12:00:00+08:00")
+    c3 = commit(dev, "c", "2026-12-11T09:00:00+08:00")
+    sh(dev, "push", "-q")
+    d.fetch(ws)
+    assert not d.inspect(ws, main)["will_switch"]
+    notes, warns = d.update_workspace(ws, main)
+    assert warns and d.current_branch(ws) == "feature/wip" and d.rev(ws, "HEAD") == wip
+    assert d.rev(ws, "master") == d.rev(ws, main)
+    cwd, separate = d.compare_dir(ws, main, "x")
+    assert separate and d.rev(cwd, "HEAD") == c3
+    assert d.landed_at(ws, wip, main) == 0                          # 還沒進 master
+    c4 = commit(dev, "d", "2026-12-11T10:00:00+08:00")
+    sh(dev, "push", "-q")
+    d.fetch(ws)
+    assert d.rev(d.compare_dir(ws, main, "x")[0], "HEAD") == c4     # 比對資料夾跟著更新
+
+    md = (f"# 每日更新報告\n- 系統：x\n\n## 已解決的問題\n### #9 標題\n- 怎麼解：好了\n- commit：{fix[:8]}, {c3[:8]}\n\n"
+          f"## 新功能\n### 1. 功能\n- 說明：x\n- 更新到 Bitbucket：（舊的）\n- commit：{direct[:8]}\n\n### 2. 沒有 commit\n- 說明：y\n")
+    out = d.fill_pushed(md, lambda cs: d.fmt_time(max(d.landed_at(ws, c, main) for c in cs)))
+    assert "- 更新到 Bitbucket：2026-12-11 09:00" in out and "- 更新到 Bitbucket：2026-12-10 11:30" in out
+    assert "（舊的）" not in out and out.count("更新到 Bitbucket") == 2
+    assert d.clone_url("git@ssh.bitbucket.org:hokiya/children-care.git", "becca0330/hcare") == "git@ssh.bitbucket.org:becca0330/hcare.git"

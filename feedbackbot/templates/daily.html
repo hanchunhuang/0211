@@ -26,10 +26,13 @@
 <details class="card howto" style="margin-bottom:12px;padding:10px 14px">
   <summary><b>怎麼更新？</b> <span class="sub">在你的 Mac 終端機執行一個指令</span></summary>
   <ol style="margin:8px 0 0;padding-left:20px">
-    <li>第一次先檢查每個資料夾能不能更新：<br><code>python3 ~/feedback-bot/tools/david_sync.py --check</code></li>
+    <li>先看看每套系統的狀態、執行時會做什麼（不會改任何東西）：<br><code>python3 ~/feedback-bot/tools/david_sync.py --check</code></li>
     <li>每天要更新時執行：<br><code>python3 ~/feedback-bot/tools/david_sync.py</code><br>
-      它會逐一 <code>git pull</code> <code>~/workspace/</code> 裡的系統，用 Claude Code 比對所有尚未解決的問題、整理新功能，自動上傳到這裡。</li>
-    <li>判斷已解決的問題會直接標記完成，到「<a href="/admin/issues?stage=fixed">問題 → 待公告</a>」產生公告、發送到群組。</li>
+      它會把 <code>~/workspace/</code> 裡每套系統更新到 Bitbucket 最新版：抓下所有分支；資料夾停在已合併的分支（例如修完問題沒切回來）會自動切回 master；
+      正在開發、還沒合併的分支不會動，但比對一律用 Bitbucket 最新的 master；本機還沒有的系統會自動下載。</li>
+    <li>Claude Code 逐一看新的 commit：對應到收集的問題 → 標記已解決（直接標記完成）或部分解決；不是收集的問題 → 列為新功能。
+      每項都記下修改人、修改日期，以及 <b>⬆️ 更新到 Bitbucket</b> 的時間（進入 master 的時間；經由合併的算合併時間）。</li>
+    <li>已解決的問題到「<a href="/admin/issues?stage=fixed">問題 → 待公告</a>」產生公告、發送到群組；新功能可在「<a href="/admin/announcements">公告</a>」一起公告。</li>
   </ol>
 </details>
 <details class="card howto" style="margin-bottom:12px;padding:10px 14px" id="team">
@@ -64,11 +67,11 @@
     <h3>✅ 解決的問題 <span class="sub">{{ d.resolved }} 題{% if d.partial %}・部分解決 {{ d.partial }} 題{% endif %}</span></h3>
     {% for x in d['items'] %}{% for r in x.resolved %}
     <div class="ditem"><span class="spill">{{ sysname(x.system_id) | shortname }}</span> <a href="/admin/issues/{{ r.id }}"><b>#{{ r.id }} {{ r.title }}</b></a>
-      <div class="where">{{ r.how }}{% if r.where %}<br>📍 {{ r.where }}{% endif %}{% if r.by or r.fixed_at %}<br>👤 {{ r.by }}{% if r.fixed_at %}・{{ r.fixed_at }}{% endif %}{% endif %}</div></div>
+      <div class="where">{{ r.how }}{% if r.where %}<br>📍 {{ r.where }}{% endif %}{% if r.by or r.fixed_at %}<br>👤 {{ r.by }}{% if r.fixed_at %}・{{ r.fixed_at }}{% endif %}{% endif %}{% if r.pushed_at %}<br>⬆️ 更新到 Bitbucket：{{ r.pushed_at }}{% endif %}</div></div>
     {% endfor %}{% endfor %}
     {% for x in d['items'] %}{% for r in x.partial %}
     <div class="ditem">🟡 <span class="spill">{{ sysname(x.system_id) | shortname }}</span> <a href="/admin/issues/{{ r.id }}">#{{ r.id }} {{ r.title }}</a> <span class="sub">部分解決</span>
-      {% if r.how or r.basis %}<div class="where">{{ r.how }}{% if r.basis %}（{{ r.basis }}）{% endif %}</div>{% endif %}</div>
+      {% if r.how or r.basis %}<div class="where">{{ r.how }}{% if r.basis %}（{{ r.basis }}）{% endif %}{% if r.pushed_at %}<br>⬆️ 更新到 Bitbucket：{{ r.pushed_at }}{% endif %}</div>{% endif %}</div>
     {% endfor %}{% endfor %}
     {% if not d.resolved and not d.partial %}<div class="none">沒有</div>{% endif %}
   </div>
@@ -76,12 +79,12 @@
     <h3>✨ 新功能 <span class="sub">{{ d.features }} 項{% if d.others %}・其他修改 {{ d.others }} 項{% endif %}</span></h3>
     {% for x in d['items'] %}{% for f in x.features %}
     <div class="ditem"><span class="spill">{{ sysname(x.system_id) | shortname }}</span> <b>{{ f.title }}</b>
-      <div class="where">{{ f.how }}{% if f.where %}<br>📍 {{ f.where }}{% endif %}{% if f.by or f.fixed_at %}<br>👤 {{ f.by }}{% if f.fixed_at %}・{{ f.fixed_at }}{% endif %}{% endif %}</div></div>
+      <div class="where">{{ f.how }}{% if f.where %}<br>📍 {{ f.where }}{% endif %}{% if f.by or f.fixed_at %}<br>👤 {{ f.by }}{% if f.fixed_at %}・{{ f.fixed_at }}{% endif %}{% endif %}{% if f.pushed_at %}<br>⬆️ 更新到 Bitbucket：{{ f.pushed_at }}{% endif %}</div></div>
     {% endfor %}{% endfor %}
     {% if not d.features %}<div class="none">沒有</div>{% endif %}
     {% if d.others %}<div class="others"><div class="sub" style="margin-top:8px"><b>🔧 其他修改</b></div>
       {% for x in d['items'] %}{% for f in x.others %}
-      <div class="ditem"><span class="spill">{{ sysname(x.system_id) | shortname }}</span> {{ f.title }}{% if f.how %}<div class="where">{{ f.how }}{% if f.where %}・📍 {{ f.where }}{% endif %}</div>{% endif %}</div>
+      <div class="ditem"><span class="spill">{{ sysname(x.system_id) | shortname }}</span> {{ f.title }}{% if f.how or f.pushed_at %}<div class="where">{{ f.how }}{% if f.where %}・📍 {{ f.where }}{% endif %}{% if f.pushed_at %}・⬆️ {{ f.pushed_at }}{% endif %}</div>{% endif %}</div>
       {% endfor %}{% endfor %}</div>{% endif %}
   </div>
 </div>

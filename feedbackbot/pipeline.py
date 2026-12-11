@@ -868,7 +868,25 @@ _COMPARE_RULES = [
     "- 「怎麼解」用使用者（各單位行政、照服員等）看得懂的一句話；「在哪裡」寫使用者在系統哪裡看得到（用 → 連接）。",
     "- 「判斷依據」寫看了哪些檔案／commit（給內部參考）。",
     "- 「修改人」「修改日期」照做出這個修正的 commit 填（git log --format='%h %an %ad' --date=short）；看不出來就寫（不確定）。",
+    "- 「commit」一定要填做出這項修改的 commit 編號（可以好幾個，用逗號分開）。",
 ]
+
+# 這次的 commit 怎麼分類：收集到的問題 → 已解決／部分解決；不是收集到的問題 → 新功能
+_CLASSIFY_RULES = [
+    "- 每個 commit 都要歸到報告的某一項，不要漏掉：",
+    "  - 對應到「目前未解決的問題」的 → 列在「已解決的問題」或「部分解決的問題」；",
+    "  - 不是收集到的問題、使用者用得到或看得到的修改（新增的功能、畫面調整、主動修好的錯誤）→ 一律列在「新功能」，"
+    "標題寫使用者看得懂的功能名稱（修錯誤的寫「修正：…」）；相關的好幾個 commit 合成一項；",
+    "  - 使用者完全感覺不到的（重構、測試、文件、建置設定）→ 列在「其他修改」，一句話帶過。",
+    "- 已經列在「已解決的問題」的修改不要在「新功能」重複列。",
+]
+
+PUSHED_LABEL = "更新到 Bitbucket"
+# 協作夥伴自己的 Claude 填「更新到 Bitbucket」的方法（Mac 工具會自動算，不用 Claude 填）
+_PUSHED_HOWTO = ("「更新到 Bitbucket」填這項修改進入主分支（master）的時間，格式 YYYY-MM-DD HH:MM："
+                 "直接推上 master 的填 commit 時間（git log -1 --format=%cd --date=format-local:'%Y-%m-%d %H:%M' 編號）；"
+                 "經由分支合併的填合併 commit 的時間（git log --ancestry-path --first-parent --format='%h %cd' "
+                 "--date=format-local:'%Y-%m-%d %H:%M' 編號..HEAD 的最後一行）；好幾個 commit 填最晚的。")
 
 
 def _daily_format(system_id: str, today: str, rng: str, head: str) -> list[str]:
@@ -881,19 +899,19 @@ def _daily_format(system_id: str, today: str, rng: str, head: str) -> list[str]:
         "",
         "## 已解決的問題",
         "### #編號 問題標題",
-        "- 怎麼解：", "- 在哪裡：", "- 修改人：", "- 修改日期：", "- 判斷依據：", "- commit：",
+        "- 怎麼解：", "- 在哪裡：", "- 修改人：", "- 修改日期：", "- 判斷依據：", "- commit：", f"- {PUSHED_LABEL}：",
         "",
         "## 部分解決的問題",
         "### #編號 問題標題",
-        "- 說明：（已經改善的部分）", "- 判斷依據：（還缺什麼）", "- 修改人：", "- 修改日期：",
+        "- 說明：（已經改善的部分）", "- 判斷依據：（還缺什麼）", "- 修改人：", "- 修改日期：", "- commit：", f"- {PUSHED_LABEL}：",
         "",
         "## 新功能",
         "### 1. 功能名稱",
-        "- 說明：", "- 在哪裡：", "- 修改人：", "- 修改日期：", "- commit：",
+        "- 說明：", "- 在哪裡：", "- 修改人：", "- 修改日期：", "- commit：", f"- {PUSHED_LABEL}：",
         "",
         "## 其他修改",
         "### 1. 修改名稱",
-        "- 說明：", "- 在哪裡：", "- 修改人：", "- 修改日期：", "- commit：",
+        "- 說明：", "- 在哪裡：", "- 修改人：", "- 修改日期：", "- commit：", f"- {PUSHED_LABEL}：",
     ]
 
 
@@ -908,9 +926,10 @@ def daily_prompt(db: DB, systems: Systems, system_id: str, since: str, head: str
         "一、逐一比對下面「目前未解決的問題」，看相關程式碼與 git 紀錄（commit 訊息有 #編號 的優先），判斷是否已經解決：",
         *_COMPARE_RULES,
         "",
-        (f"二、整理 git log {rng} 的修改：使用者看得到的新功能列在「新功能」；其他修正、調整列在「其他修改」；"
-         "純重構、測試、格式調整不要列。已經列在「已解決的問題」的修改不要重複列。" if rng else
+        (f"二、看 git log {rng} 的每一個 commit，照下面規則歸類：" if rng else
          "二、這次沒有新的 commit：「新功能」「其他修改」寫（無）。"),
+        *(_CLASSIFY_RULES if rng else []),
+        f"- 「{PUSHED_LABEL}」欄位留空，工具會自動依 commit 填上。",
         "",
         "目前未解決的問題：",
         *_issue_lines(db, _open_by_system(db, system_id)),
@@ -939,9 +958,10 @@ def team_prompt(db: DB, systems: Systems, system_ids: list[str], now: datetime) 
         "2. 執行 `git pull` 取得 Bitbucket 上的最新版。之後只讀取：不要修改檔案、不要 commit／push。",
         "3. 逐一比對該系統「目前未解決的問題」，看相關程式碼與 git 紀錄（commit 訊息有 #編號 的優先），判斷是否已經解決：",
         *["   " + x for x in _COMPARE_RULES],
-        "4. 整理「上次比對的版本」之後（git log 上次版本..HEAD；沒有上次版本或找不到該 commit，就看最近 14 天）的修改："
-        "使用者看得到的新功能列在「新功能」，其他修正列在「其他修改」，純重構、測試、格式調整不要列；"
-        "已經列在「已解決的問題」的修改不要重複列。新功能也要寫修改人、修改日期。",
+        "4. 看「上次比對的版本」之後（git log 上次版本..HEAD；沒有上次版本或找不到該 commit，就看最近 14 天）的每一個 commit，"
+        "照下面規則歸類（新功能也要寫修改人、修改日期）：",
+        *["   " + x for x in _CLASSIFY_RULES],
+        "   - " + _PUSHED_HOWTO,
         f"5. 每個處理的系統輸出一份報告，格式見下方（標題、欄位名稱不要改；某段沒有內容就寫（無））。"
         f"「檢查版本」填 `git rev-parse --short HEAD`。把報告存成 `david-report-{{系統代號}}-{today}.md`，"
         "告訴使用者把這個檔案上傳到 David 後台「每日更新」→「上傳比對結果」。",
@@ -991,8 +1011,10 @@ class DailyResult:
 
 
 def _who_when(it: dict) -> str:
-    """「（王小明，2026-12-05）」；欄位空白或寫不確定就省略。"""
+    """「（王小明，2026-12-05，2026-12-05 14:30 更新到 Bitbucket）」；欄位空白或寫不確定就省略。"""
     parts = [x for x in (it.get("by", ""), it.get("fixed_at", "")) if x and "不確定" not in x]
+    if it.get("pushed_at") and "不確定" not in it["pushed_at"]:
+        parts.append(f"{it['pushed_at']} {PUSHED_LABEL}")
     return f"（{'，'.join(parts)}）" if parts else ""
 
 
@@ -1028,11 +1050,13 @@ def apply_daily_report(db: DB, systems: Systems, md: str, now: datetime, author:
             partial_rows.append(dict(it, id=i["id"], title=i["title"]))
             continue
         info = {"result": "resolved", "basis": it["basis"], "version": version, "at": now.isoformat(),
-                "how": it["how"], "where": it["where"], "by": it.get("by", ""), "fixed_at": it.get("fixed_at", "")}
+                "how": it["how"], "where": it["where"], "by": it.get("by", ""), "fixed_at": it.get("fixed_at", ""),
+                "pushed_at": it.get("pushed_at", "")}
         db.update_issue(i["id"], now, code_check=json.dumps(info, ensure_ascii=False))
         if i["status"] not in ("resolved", "wontfix"):
             resolve_issue(db, i["id"], it["how"], it["where"], now, commits=it["commits"])
-            db.update_issue(i["id"], now, fixed_by=it.get("by", ""), fixed_on=it.get("fixed_at", ""))
+            db.update_issue(i["id"], now, fixed_by=it.get("by", ""), fixed_on=it.get("fixed_at", ""),
+                            pushed_at=it.get("pushed_at", ""))
             db.add_issue_note(i["id"], author or "每日更新",
                               f"{label}：已解決{_who_when(it)}。{it['basis']}".strip(), now)
         resolved_rows.append(dict(it, id=i["id"], title=i["title"]))
@@ -1205,7 +1229,7 @@ def reopen_issue(db: DB, issue_id: int, now: datetime) -> bool:
         return False
     db.update_issue(issue_id, now, status="analyzed" if i["analysis"] else "open", resolution_note=None,
                     resolution_location=None, resolved_at=None, fix_commits=None, auto_resolved=0,
-                    fixed_by=None, fixed_on=None, announced_at=None)
+                    fixed_by=None, fixed_on=None, pushed_at=None, announced_at=None)
     return True
 
 
