@@ -2,13 +2,21 @@
 {% block title %}上傳修改回報／系統更新報告｜回饋後台{% endblock %}
 {% block body %}
 <h1>上傳報告</h1>
-<p class="sub">把 Markdown 貼在下面（或選擇 .md 檔），David 會自動判斷是哪一種：</p>
+<p class="sub">把 Markdown 貼在下面（或選擇 .md 檔，可以一次選好幾個），David 會自動判斷是哪一種：</p>
 <ul class="sub" style="margin-top:-6px">
   <li><strong># 每日更新報告</strong>：用最新程式比對未解決問題的結果（每日更新工具產生，或協作夥伴用「每日更新」頁下載的檔案請 Claude 產生；一個檔案可以有好幾個系統）。</li>
   <li><strong># 修改回報</strong>：你處理完某幾個問題後的回報（問題頁的「問題說明」附有範本）。</li>
   <li><strong># 問題檢查報告</strong>：用最新版程式逐一比對所有未完成的問題（在「問題」頁上方複製「用最新程式比對問題」的指令）。</li>
   <li><strong># 系統更新報告</strong>：開發團隊改了程式後，由 Claude Code 依 git 紀錄整理的報告（到「統計報表 → 系統紀錄」複製給 Claude Code 的指令）。</li>
 </ul>
+
+{% if mixed %}
+<div class="card" style="margin-bottom:16px">
+  <strong style="color:var(--bad)">⚠️ 這次放了 {{ mixed | length }} 份報告，不能一起套用</strong>
+  <p class="sub" style="margin:6px 0 0">「# 每日更新報告」可以好幾份（好幾個檔案、好幾個系統）一起上傳；其他種類（修改回報、問題檢查報告、系統更新報告）一次只能一份，也不能和每日更新報告混在一起。請分開上傳。</p>
+  <ul class="sub">{% for h in mixed %}<li>{{ h }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
 
 {% if dailies %}
 <div class="card" style="margin-bottom:16px">
@@ -120,11 +128,30 @@
 {% endif %}
 
 <form method="post" action="/admin/fixes/check" class="card">
-  <p style="margin-top:0"><label>選擇 .md 檔：<input type="file" accept=".md,.markdown,.txt,text/markdown,text/plain"
-     onchange="var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(){document.getElementById('md').value=r.result};r.readAsText(f,'utf-8')"></label></p>
+  <p style="margin-top:0"><label>選擇 .md 檔（可以一次選好幾個）：<input type="file" multiple accept=".md,.markdown,.txt,text/markdown,text/plain" onchange="loadReports(this)"></label>
+    <span id="picked" class="sub"></span></p>
   <textarea id="md" name="md" required style="min-height:360px;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace" placeholder="# 修改回報&#10;- 系統：…">{{ md }}</textarea>
   <p style="margin-bottom:0"><button class="primary">檢查內容</button>
     {% if blank and not md %}<button type="button" onclick="document.getElementById('md').value=document.getElementById('tpl').textContent">填入空白範本</button>{% endif %}</p>
 </form>
 {% if blank %}<pre id="tpl" hidden>{{ blank }}</pre>{% endif %}
+<script>
+// 選好幾個 .md 檔：依序讀進來，中間空一行接在一起（每日更新報告會依標題自動分開）
+function loadReports(input) {
+  var files = Array.prototype.slice.call(input.files || []);
+  if (!files.length) return;
+  Promise.all(files.map(function (f) {
+    return new Promise(function (ok, fail) {
+      var r = new FileReader();
+      r.onload = function () { ok(String(r.result).trim()); };
+      r.onerror = function () { fail(f.name); };
+      r.readAsText(f, 'utf-8');
+    });
+  })).then(function (texts) {
+    document.getElementById('md').value = texts.join('\n\n');
+    document.getElementById('picked').textContent = files.length > 1
+      ? '已讀入 ' + files.length + ' 個檔案：' + files.map(function (f) { return f.name; }).join('、') : '';
+  }, function (name) { document.getElementById('picked').textContent = '⚠️ 讀不到檔案：' + name; });
+}
+</script>
 {% endblock %}

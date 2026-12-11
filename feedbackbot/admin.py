@@ -426,6 +426,11 @@ def build_router(get_bot: Callable) -> APIRouter:
     @r.post("/fixes/check", response_class=HTMLResponse)
     def fix_check(request: Request, md: str = Form(...)):
         bot = get_bot()
+        heads = fixreport.report_headers(md)
+        others = [h for h in heads if h != fixreport.DAILY_HEADER]
+        if len(others) > 1 or (others and fixreport.DAILY_HEADER in heads):
+            # 每日更新報告可以好幾份一起套用；其他種類一次只能一份
+            return render(request, "fix_new.html", md=md, blank="", check=None, upd=None, mixed=heads)
         if fixreport.has_daily_report(md):     # 可以一次貼好幾個系統的報告
             reps = [fixreport.parse_daily(x) for x in fixreport.split_daily(md)]
             dailies = [{"rep": r, "sid": pipeline._match_system(bot.systems, r.system)} for r in reps]

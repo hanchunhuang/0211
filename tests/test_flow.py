@@ -1759,3 +1759,21 @@ def test_david_sync_tool_branches_and_pushed_time(tmp_path):
     steps = "\n".join(d.next_steps("https://x", [(25, "鄉鎮人力統計細分到村", "照顧系統")], 2))
     assert "1 題進入「待公告」" in steps and "https://x/admin/issues/25" in steps and "新功能 2 項" in steps
     assert "不用發公告" in "\n".join(d.next_steps("https://x", [], 0))
+
+
+def test_upload_page_multiple_files_and_mixed_reports(env):
+    """上傳報告：可以一次選好幾個 .md 檔；好幾份每日更新報告可以一起套用，其他種類混在一起會提醒分開上傳。"""
+    bot, line, client = env
+    bot.s.admin_web_password = "pw"
+    origin = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=origin)
+    page = client.get("/admin/fixes/new").text
+    assert 'type="file" multiple' in page and "loadReports" in page
+    sid = next(x for x, _ in bot.systems.options())
+    daily = f"# 每日更新報告\n- 系統：{sid}\n- 日期：2026-12-11\n- commit 範圍：無更新\n- 檢查版本：abc1234\n"
+    two = client.post("/admin/fixes/check", data={"md": daily + "\n\n" + daily.replace("12-11", "12-10")}, headers=origin).text
+    assert "每日更新報告：2 個系統" in two and "確認套用" in two and "不能一起套用" not in two
+    mixed = client.post("/admin/fixes/check", data={"md": daily + "\n\n# 修改回報\n- 系統：x\n"}, headers=origin).text
+    assert "這次放了 2 份報告，不能一起套用" in mixed and "確認套用" not in mixed
+    fixes = client.post("/admin/fixes/check", data={"md": "# 修改回報\n- 系統：x\n\n# 問題檢查報告\n- 系統：x\n"}, headers=origin).text
+    assert "不能一起套用" in fixes

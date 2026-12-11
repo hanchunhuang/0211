@@ -449,6 +449,12 @@ def split_daily(text: str) -> list[str]:
     return chunks
 
 
+def report_headers(text: str) -> list[str]:
+    """文字裡每一份報告的標題（依出現順序），用來判斷一次上傳了幾份、哪幾種。"""
+    names = (DAILY_HEADER, HEADER, CHECK_HEADER, UPDATE_HEADER)
+    return [h for line in (text or "").splitlines() for h in names if line.strip() == h or line.strip().startswith(h + " ")]
+
+
 def has_daily_report(text: str) -> bool:
     return any(line.strip().startswith(DAILY_HEADER) for line in (text or "").splitlines())
 
