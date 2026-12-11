@@ -1625,6 +1625,10 @@ def test_daily_report_pushed_at_and_classify_rules(env):
     assert "- 更新到 Bitbucket：" in prompt and "工具會自動依 commit 填上" in prompt
     team = pipeline.team_prompt(bot.db, bot.systems, [sid], bot.now())
     assert "一律列在「新功能」" in team and "--ancestry-path --first-parent" in team   # 夥伴的 Claude 自己算時間
+    # 夥伴的 Claude 一律比對 Bitbucket 主分支：已合併的分支切回 master，開發中的分支用暫時的 worktree
+    assert "一律以 Bitbucket 的主分支為準" in team and "git merge-base --is-ancestor HEAD origin/master" in team
+    assert f"git worktree add --detach ../david-check-{{系統代號}} origin/master" in team and "git worktree remove" in team
+    assert "從分岔點" in team
     md = f"""# 每日更新報告
 - 系統：{sid}
 - 日期：2026-12-11

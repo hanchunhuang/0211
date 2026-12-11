@@ -941,6 +941,20 @@ def daily_prompt(db: DB, systems: Systems, system_id: str, since: str, head: str
     return "\n".join(lines)
 
 
+# 協作夥伴的 Claude 準備比對資料夾的規則（和 Mac 工具 tools/david_sync.py 相同）
+_TEAM_CHECKOUT = [
+    "- 先 `git fetch origin --prune`，用 `git symbolic-ref --short refs/remotes/origin/HEAD` 找出主分支"
+    "（通常是 origin/master；找不到就用 origin/master）。",
+    "- 目前在 master、沒有未 commit 的修改（`git status --porcelain --untracked-files=no` 是空的）→ "
+    "`git pull --ff-only`，就在這個資料夾比對。",
+    "- 停在別的分支，但這個分支已經合併進主分支（`git merge-base --is-ancestor HEAD origin/master` 成功）、"
+    "也沒有未 commit 的修改 → `git checkout master && git pull --ff-only`，告訴使用者已經切回 master。",
+    "- 其他情況（分支還沒合併、或有未 commit 的修改，代表使用者正在開發）→ 不要動這個資料夾，"
+    "另外建暫時的比對資料夾：`git worktree add --detach ../david-check-{系統代號} origin/master`，之後的步驟都在那裡做。",
+    "- 之後只讀取：不要修改程式檔案、不要 commit／push。下面說的 HEAD 都是比對資料夾的 HEAD（＝Bitbucket 最新的主分支）。",
+]
+
+
 def team_prompt(db: DB, systems: Systems, system_ids: list[str], now: datetime) -> str:
     """後台下載給協作夥伴的檔案：全部（或某系統）未解決的問題＋給 Claude 的比對指示。
     夥伴在自己的系統資料夾把檔案交給 Claude，Claude 產生「# 每日更新報告」，再上傳到後台。"""
@@ -955,16 +969,20 @@ def team_prompt(db: DB, systems: Systems, system_ids: list[str], now: datetime) 
         "",
         "1. 看 `git config --get remote.origin.url` 或資料夾名稱，對照下面每個系統的「程式庫」，確認你手上有哪個系統的程式。"
         "只處理你手上有程式的系統，其他系統整段略過。",
-        "2. 執行 `git pull` 取得 Bitbucket 上的最新版。之後只讀取：不要修改檔案、不要 commit／push。",
+        "2. 準備「比對資料夾」：一律以 Bitbucket 的主分支為準，不看資料夾目前在哪個分支"
+        "（只在目前分支 git pull 會漏掉主分支上的修改）。",
+        *["   " + x for x in _TEAM_CHECKOUT],
         "3. 逐一比對該系統「目前未解決的問題」，看相關程式碼與 git 紀錄（commit 訊息有 #編號 的優先），判斷是否已經解決：",
         *["   " + x for x in _COMPARE_RULES],
-        "4. 看「上次比對的版本」之後（git log 上次版本..HEAD；沒有上次版本或找不到該 commit，就看最近 14 天）的每一個 commit，"
+        "4. 看「上次比對的版本」之後（git log 上次版本..HEAD）的每一個 commit；上次版本不在主分支上時，"
+        "從分岔點（git merge-base 上次版本 HEAD）開始看；沒有上次版本或找不到該 commit，才看最近 14 天。"
         "照下面規則歸類（新功能也要寫修改人、修改日期）：",
         *["   " + x for x in _CLASSIFY_RULES],
         "   - " + _PUSHED_HOWTO,
         f"5. 每個處理的系統輸出一份報告，格式見下方（標題、欄位名稱不要改；某段沒有內容就寫（無））。"
         f"「檢查版本」填 `git rev-parse --short HEAD`。把報告存成 `david-report-{{系統代號}}-{today}.md`，"
         "告訴使用者把這個檔案上傳到 David 後台「每日更新」→「上傳比對結果」。",
+        "6. 如果第 2 步建了暫時比對資料夾，最後刪掉（git worktree remove --force 該資料夾），並告訴使用者原本的資料夾沒有被更動。",
         "",
     ]
     for sid in system_ids:

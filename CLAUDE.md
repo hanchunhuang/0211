@@ -143,7 +143,7 @@ Asia/Taipei），存在 issue 的 `pushed_at`、`daily_updates` 各項，後台�
 每項可附「修改人」「修改日期」（照 commit 作者與日期）與「更新到 Bitbucket」，存在 issue 的 `fixed_by`／`fixed_on`／`pushed_at` 與 `daily_updates` 各項，`reopen_issue` 會清掉。
 
 **協作夥伴（不用 Mac 工具）**：「每日更新」頁 ⬇️ 下載 `/admin/daily/issues.md?system=`（`pipeline.team_prompt`：全部或單一系統的未解決問題＋給 Claude 的指示，
-含上次比對版本）→ 夥伴在自己的系統資料夾交給 Claude（會 git pull、只讀）→ 產生 `# 每日更新報告`（一個檔可有多個系統，`fixreport.split_daily`）
+含上次比對版本）→ 夥伴在自己的系統資料夾交給 Claude（照 `_TEAM_CHECKOUT` 和 Mac 工具一樣一律比對 `origin/master`：已合併的分支切回 master、開發中的分支不動改用暫時 worktree，只讀）→ 產生 `# 每日更新報告`（一個檔可有多個系統，`fixreport.split_daily`）
 → 「上傳報告」頁上傳 → `/admin/daily/apply`（`pipeline.apply_daily_reports`）。
 
 ## 回報 Markdown（格式定義在 `fixreport.py`；都可以在「上傳報告」頁手動貼上，當作備用）

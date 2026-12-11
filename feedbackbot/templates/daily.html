@@ -49,7 +49,8 @@
           {% for sid, sname in sys_options %}<option value="{{ sid }}">{{ sname | shortname }}</option>{% endfor %}</select>
         <button>⬇️ 下載 .md</button></form></li>
     <li>在自己電腦的系統資料夾開 Claude Code，把檔案交給它，例如：<br><code>請照 ~/Downloads/david-open-issues-xxxx.md 的指示比對</code><br>
-      Claude 會 <code>git pull</code> 最新版、逐題判斷哪些已解決（怎麼解、在哪裡、誰改的、哪天改的），整理新功能，產生 <code>david-report-系統-日期.md</code>。</li>
+      Claude 會用 <b>Bitbucket 最新的 master</b> 比對（資料夾停在已合併的分支會切回 master；正在開發的分支不會動，改用暫時的比對資料夾），
+      逐題判斷哪些已解決（怎麼解、在哪裡、誰改的、哪天改的、⬆️ 更新到 Bitbucket 的時間），不是收集的問題列為新功能，產生 <code>david-report-系統-日期.md</code>。</li>
     <li><a href="/admin/fixes/new">上傳比對結果</a>（選擇 .md 檔或貼上；一個檔案可以有好幾個系統），檢查後按「確認套用」。</li>
   </ol>
 </details>
