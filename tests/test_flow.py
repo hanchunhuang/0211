@@ -1666,6 +1666,7 @@ def test_daily_report_pushed_at_and_classify_rules(env):
     page = client.get("/admin/daily?month=2026-12").text
     assert "⬆️ 更新到 Bitbucket：2026-12-10 15:00" in page and "⬆️ 更新到 Bitbucket：2026-12-10 11:30" in page
     assert "自動切回 master" in page
+    assert "不用再手動上傳" in page and "每天只要做一件事" in page
     assert "⬆️ 更新到 Bitbucket：2026-12-10 15:00" in client.get(f"/admin/issues/{export['id']}").text
     assert "⬆️ 2026-12-10 11:30" in client.get("/admin/announcements").text
     pipeline.reopen_issue(bot.db, export["id"], bot.now())
@@ -1748,3 +1749,9 @@ def test_david_sync_tool_branches_and_pushed_time(tmp_path):
     assert "- 更新到 Bitbucket：2026-12-11 09:00" in out and "- 更新到 Bitbucket：2026-12-10 11:30" in out
     assert "（舊的）" not in out and out.count("更新到 Bitbucket") == 2
     assert d.clone_url("git@ssh.bitbucket.org:hokiya/children-care.git", "becca0330/hcare") == "git@ssh.bitbucket.org:becca0330/hcare.git"
+    # 執行完列出進入待公告的問題與連結
+    rep = "# 每日更新報告\n## 已解決的問題\n### #25 鄉鎮人力統計細分到村\n- 怎麼解：x\n## 部分解決的問題\n### #50 繳費證明\n"
+    assert d.resolved_titles(rep) == {25: "鄉鎮人力統計細分到村"}
+    steps = "\n".join(d.next_steps("https://x", [(25, "鄉鎮人力統計細分到村", "照顧系統")], 2))
+    assert "1 題進入「待公告」" in steps and "https://x/admin/issues/25" in steps and "新功能 2 項" in steps
+    assert "不用發公告" in "\n".join(d.next_steps("https://x", [], 0))

@@ -414,6 +414,36 @@ def fill_pushed(md, when):
     return "\n".join(out).rstrip() + "\n"
 
 
+def resolved_titles(md):
+    """報告「## 已解決的問題」裡每題的 {編號: 標題}。"""
+    out, section = {}, False
+    for line in md.splitlines():
+        if line.startswith("## "):
+            section = line[3:].strip().startswith("已解決")
+        elif section:
+            m = re.match(r"^###\s+#?(\d+)\b\s*(.*)$", line)
+            if m:
+                out[int(m.group(1))] = m.group(2).strip()
+    return out
+
+
+def next_steps(url, to_announce, features):
+    """執行完要做什麼：列出這次進入「待公告」的問題與連結。"""
+    lines = []
+    if to_announce:
+        lines.append(f"📣 這次有 {len(to_announce)} 題進入「待公告」，確認後發公告給群組（點連結直接打開）：")
+        for iid, title, name in to_announce:
+            lines.append(f"   #{iid} {title}（{name}）".replace(" （", "（"))
+            lines.append(f"      {url}/admin/issues/{iid}")
+        lines.append(f"   全部待公告：{url}/admin/issues?stage=fixed")
+    else:
+        lines.append("📣 這次沒有新解決的問題，不用發公告。")
+    if features:
+        lines.append(f"✨ 新功能 {features} 項，可以在公告頁一起公告：{url}/admin/announcements")
+    lines.append(f"📅 每日更新紀錄：{url}/admin/daily")
+    return lines
+
+
 def extract_report(text):
     i = text.find(HEADER)
     if i < 0:
@@ -537,6 +567,7 @@ def main():
         clone_missing(base, systems, mapped)
 
     totals = {"resolved": 0, "features": 0}
+    to_announce = []      # (編號, 標題, 系統名稱)
     summary = []          # (圖示, 系統名稱, 說明)
     for s in systems:
         r = mapped.get(s["id"])
@@ -601,6 +632,8 @@ def main():
         if res.get("ok"):
             totals["resolved"] += len(res.get("resolved") or [])
             totals["features"] += res.get("features") or 0
+            titles = resolved_titles(md)
+            to_announce += [(i, titles.get(i, ""), s["name"]) for i in res.get("resolved") or []]
             print(f"   ✅ {res['summary']}")
             for w in res.get("warnings") or []:
                 print(f"   ⚠️ {w}")
@@ -613,8 +646,9 @@ def main():
     print("—— 總結 ——")
     for mark, name, text in summary:
         print(f"{mark} {name}：{text}")
-    print(f"\n完成：解決 {totals['resolved']} 題、新功能 {totals['features']} 項。")
-    print(f"到後台查看：{args.url}/admin/daily　要公告的問題：{args.url}/admin/issues?stage=fixed")
+    print(f"\n完成：解決 {totals['resolved']} 題、新功能 {totals['features']} 項。結果已自動上傳到 David，不用再手動上傳。\n")
+    for line in next_steps(args.url, to_announce, totals["features"]):
+        print(line)
 
 
 if __name__ == "__main__":

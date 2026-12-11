@@ -23,17 +23,22 @@
 .howto code { white-space: pre-wrap; word-break: break-all; }
 </style>
 <h1>每日更新</h1>
-<details class="card howto" style="margin-bottom:12px;padding:10px 14px">
-  <summary><b>怎麼更新？</b> <span class="sub">在你的 Mac 終端機執行一個指令</span></summary>
+<details class="card howto" style="margin-bottom:12px;padding:10px 14px" open>
+  <summary><b>怎麼更新？</b> <span class="sub">每天只要在 Mac 終端機執行一個指令</span></summary>
   <ol style="margin:8px 0 0;padding-left:20px">
-    <li>先看看每套系統的狀態、執行時會做什麼（不會改任何東西）：<br><code>python3 ~/feedback-bot/tools/david_sync.py --check</code></li>
-    <li>每天要更新時執行：<br><code>python3 ~/feedback-bot/tools/david_sync.py</code><br>
-      它會把 <code>~/workspace/</code> 裡每套系統更新到 Bitbucket 最新版：抓下所有分支；資料夾停在已合併的分支（例如修完問題沒切回來）會自動切回 master；
-      正在開發、還沒合併的分支不會動，但比對一律用 Bitbucket 最新的 master；本機還沒有的系統會自動下載。</li>
-    <li>Claude Code 逐一看新的 commit：對應到收集的問題 → 標記已解決（直接標記完成）或部分解決；不是收集的問題 → 列為新功能。
-      每項都記下修改人、修改日期，以及 <b>⬆️ 更新到 Bitbucket</b> 的時間（進入 master 的時間；經由合併的算合併時間）。</li>
-    <li>已解決的問題到「<a href="/admin/issues?stage=fixed">問題 → 待公告</a>」產生公告、發送到群組；新功能可在「<a href="/admin/announcements">公告</a>」一起公告。</li>
+    <li><b>每天只要做一件事</b>：在 Mac 終端機執行<br><code>python3 ~/feedback-bot/tools/david_sync.py</code><br>
+      它會自動把 <code>~/workspace/</code> 裡每套系統更新到 Bitbucket 最新版、用 Claude Code 比對問題，<b>結果直接上傳到這裡，不用再手動上傳</b>。</li>
+    <li>執行完如果有解決的問題，終端機會列出每題的連結；到「<a href="/admin/issues?stage=fixed">問題 → 待公告</a>」確認後發公告給群組，新功能可在「<a href="/admin/announcements">公告</a>」一起公告。</li>
   </ol>
+  <details style="margin-top:8px"><summary class="sub">工具做了哪些事？</summary>
+    <ul style="margin:6px 0 0;padding-left:20px">
+      <li>抓下 Bitbucket 所有分支；資料夾停在已合併的分支（例如修完問題沒切回來）會自動切回 master；正在開發、還沒合併的分支不會動，但比對一律用 Bitbucket 最新的 master；本機還沒有的系統會自動下載。</li>
+      <li>逐一看新的 commit：對應到收集的問題 → 標記已解決（直接進入待公告）或部分解決；不是收集的問題 → 列為新功能。
+        每項都記下修改人、修改日期，以及 <b>⬆️ 更新到 Bitbucket</b> 的時間（進入 master 的時間；經由合併的算合併時間）。</li>
+      <li>只想檢查、不改任何東西：<code>python3 ~/feedback-bot/tools/david_sync.py --check</code></li>
+      <li>「<a href="/admin/fixes/new">上傳報告</a>」頁是給協作夥伴（見下方）或工具上傳失敗時備用的，平常用不到。</li>
+    </ul>
+  </details>
 </details>
 <details class="card howto" style="margin-bottom:12px;padding:10px 14px" id="team">
   <summary><b>協作夥伴用自己的 Claude 比對</b> <span class="sub">下載未解決問題 → 交給 Claude → 上傳結果</span></summary>
