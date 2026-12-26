@@ -442,6 +442,13 @@ def resolved_titles(md):
     return out
 
 
+def claude_login_expired(text):
+    """Claude Code 因為登入過期／沒登入而失敗。"""
+    t = (text or "").lower()
+    return any(k in t for k in ("failed to authenticate", "claude auth login", "not logged in", "/login",
+                                "oauth token has expired", "invalid api key"))
+
+
 def next_steps(url, to_announce, features):
     """執行完要做什麼：列出這次進入「待公告」的問題與連結。"""
     lines = []
@@ -574,6 +581,8 @@ def main():
         sys.exit("❌ 找不到 claude 指令（Claude Code）。請先安裝並登入。")
     REPORT_DIR.mkdir(exist_ok=True)
     mapped, extra, unknown = map_repos(repos, by_repo)
+    if args.only:
+        unknown = []          # 只跑一套時，其他資料夾不用列「跳過」
     for r, url in unknown:
         print(f"⏭  {r.name}：不在 David 的系統清單，跳過")
     for r, s in extra:
@@ -584,6 +593,7 @@ def main():
         clone_missing(base, systems, mapped)
 
     totals = {"resolved": 0, "features": 0}
+    login_expired = False
     to_announce = []      # (編號, 標題, 系統名稱)
     summary = []          # (圖示, 系統名稱, 說明)
     for s in systems:
@@ -635,6 +645,11 @@ def main():
                 continue
             md = extract_report(out)
             if code != 0 or not md:
+                if claude_login_expired(err + "\n" + out):
+                    print("   ❌ Claude Code 的登入過期了，沒辦法比對。\n")
+                    summary.append(("❌", s["name"], "Claude Code 登入過期，沒有比對"))
+                    login_expired = True
+                    break             # 後面的系統也會一樣失敗，不用再試
                 print(f"   ❌ Claude Code 沒有產生報告：{(err or out)[-300:]}\n")
                 summary.append(("❌", s["name"], "Claude Code 沒有產生報告"))
                 continue
@@ -663,7 +678,14 @@ def main():
     print("—— 總結 ——")
     for mark, name, text in summary:
         print(f"{mark} {name}：{text}")
-    print(f"\n完成：解決 {totals['resolved']} 題、新功能 {totals['features']} 項。結果已自動上傳到 David，不用再手動上傳。\n")
+    failed = sum(1 for mark, _, _ in summary if mark == "❌")
+    if login_expired:
+        print("\n⚠️ Claude Code 的登入過期了。請先執行下面這行，在瀏覽器登入後再跑一次這個工具：\n"
+              "     claude auth login\n")
+    elif failed:
+        print(f"\n⚠️ 有 {failed} 套系統沒有比對成功（上面標 ❌ 的），那幾套今天沒有上傳任何結果。")
+    print(f"\n完成：解決 {totals['resolved']} 題、新功能 {totals['features']} 項。"
+          + ("成功的結果已自動上傳到 David。" if failed or login_expired else "結果已自動上傳到 David，不用再手動上傳。") + "\n")
     for line in next_steps(args.url, to_announce, totals["features"]):
         print(line)
 

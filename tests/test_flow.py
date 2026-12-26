@@ -1629,6 +1629,9 @@ def test_david_sync_token_does_not_hang(monkeypatch):
     assert "Reauthentication" in str(e.value) and "gcloud auth login" in str(e.value)
     monkeypatch.setenv("DAVID_TOKEN", " abc ")
     assert ds.get_token("hokiyachatbot") == "abc"
+    assert ds.claude_login_expired("Failed to authenticate: this login reached its time limit and cannot be renewed. "
+                                   "Run `claude auth login` to sign in again")
+    assert not ds.claude_login_expired("Error: something else went wrong")
 
 
 def test_david_sync_tool_checks_git_folders(tmp_path):
