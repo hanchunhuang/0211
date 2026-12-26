@@ -1554,6 +1554,31 @@ def test_manual_issue_and_batch_announcement(env, tmp_path):
     assert not bot.db.issue(stock["id"]).get("announced_at")
 
 
+def test_david_sync_token_does_not_hang(monkeypatch):
+    """Mac 工具取上傳密碼：gcloud 登入過期卡住時，要給看得懂的提示（不是一長串 Traceback）；指令不會停下來等看不到的輸入。"""
+    import importlib.util
+    import subprocess
+    spec = importlib.util.spec_from_file_location("david_sync", Path(__file__).parent.parent / "tools" / "david_sync.py")
+    ds = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ds)
+    monkeypatch.delenv("DAVID_TOKEN", raising=False)
+    code, out, _ = ds.run(["cat"], timeout=5)          # 讀 stdin 的指令：接 /dev/null，立刻結束
+    assert code == 0 and out == ""
+
+    def slow(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, 60)
+    monkeypatch.setattr(ds, "run", slow)
+    with pytest.raises(SystemExit) as e:
+        ds.get_token("hokiyachatbot")
+    assert "gcloud auth login" in str(e.value) and "60 秒" in str(e.value)
+    monkeypatch.setattr(ds, "run", lambda cmd, **kw: (1, "", "ERROR: Reauthentication failed. cannot prompt during non-interactive execution."))
+    with pytest.raises(SystemExit) as e:
+        ds.get_token("hokiyachatbot")
+    assert "Reauthentication" in str(e.value) and "gcloud auth login" in str(e.value)
+    monkeypatch.setenv("DAVID_TOKEN", " abc ")
+    assert ds.get_token("hokiyachatbot") == "abc"
+
+
 def test_david_sync_tool_checks_git_folders(tmp_path):
     """Mac 工具：找出系統資料夾、從 origin 判斷 Bitbucket 位置、檢查能不能更新、抽出報告。"""
     import importlib.util

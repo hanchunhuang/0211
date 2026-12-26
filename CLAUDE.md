@@ -136,7 +136,8 @@ Eva 手動在 Mac 執行 `python3 ~/feedback-bot/tools/david_sync.py`（`--check
 才呼叫 `claude -p`（只允許 Read/Grep/Glob/git log/show/diff/blame），否則上傳「無更新」報告。
 分類規則（`pipeline._CLASSIFY_RULES`）：每個 commit 都要歸類，對應收集的問題 → 已解決／部分解決；不是收集的問題、使用者感覺得到的 → 新功能（修錯誤寫「修正：…」）；
 使用者感覺不到的 → 其他修改。報告每項的「更新到 Bitbucket」（`pushed_at`）由工具依 commit 算（`landed_at`：直接推上 master＝commit 時間、經由合併＝合併 commit 時間，
-Asia/Taipei），存在 issue 的 `pushed_at`、`daily_updates` 各項，後台顯示 ⬆️；協作夥伴的 Claude 照 `_PUSHED_HOWTO` 自己算。上傳密碼沿用 `task-token`（工具用 Mac 的 gcloud 取得）。
+Asia/Taipei），存在 issue 的 `pushed_at`、`daily_updates` 各項，後台顯示 ⬆️；協作夥伴的 Claude 照 `_PUSHED_HOWTO` 自己算。上傳密碼沿用 `task-token`（工具用 Mac 的 gcloud 取得；gcloud 登入過期時以前會卡住 60 秒再丟 Traceback，
+現在 `run()` 的 stdin 接 /dev/null、gcloud 加 `--quiet`，直接提示 `gcloud auth login`；也可用環境變數 `DAVID_TOKEN`）。
 伺服器端點（帶 `X-Task-Token`）：`GET /sync/status`、`GET /sync/prompt/{系統}?since=&head=`（`pipeline.daily_prompt`）、`POST /sync/report`。
 套用：已解決 → 直接 `resolve_issue`（進入待公告）＋備註；部分解決 → 備註；其他未解決問題記下 `code_check.version`；
 新功能／其他修改依日期存進 `daily_updates`；`kv last_update_commit:{系統}` 更新成這次的版本（系統紀錄頁的同步點也跟著更新）。

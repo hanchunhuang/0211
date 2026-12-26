@@ -48,7 +48,10 @@ TW = dt.timezone(dt.timedelta(hours=8))
 
 
 def run(cmd, cwd=None, timeout=300, stdin=None):
-    p = subprocess.run(cmd, cwd=cwd, input=stdin, capture_output=True, text=True, timeout=timeout)
+    # 沒有要餵的輸入時接 /dev/null：輸出被收起來，指令若停下來等人輸入（例如 gcloud 要重新登入）
+    # 畫面上看不到提示，只會卡住；接 /dev/null 讓它直接失敗、印出原因
+    kw = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, **kw)
     return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
 
 
@@ -91,13 +94,18 @@ class David:
 def get_token(project):
     if os.environ.get("DAVID_TOKEN"):
         return os.environ["DAVID_TOKEN"].strip()
+    relogin = ("   多半是 gcloud 的登入過期了。請先執行下面這行，在瀏覽器登入後再跑一次：\n"
+               "     gcloud auth login\n"
+               "   （或不用 gcloud：export DAVID_TOKEN=上傳密碼 再執行）")
     try:
         code, out, err = run(["gcloud", "secrets", "versions", "access", "latest", "--secret=task-token",
-                              f"--project={project}"], timeout=60)
+                              f"--project={project}", "--quiet"], timeout=60)
     except FileNotFoundError:
         sys.exit("❌ 找不到 gcloud 指令。請先安裝並登入 gcloud（部署 David 時用的那個）。")
+    except subprocess.TimeoutExpired:
+        sys.exit("❌ 向 gcloud 取上傳密碼（task-token）等了 60 秒沒有回應。\n" + relogin)
     if code != 0 or not out:
-        sys.exit(f"❌ 取不到上傳密碼（task-token）：{err[:200]}\n   請先執行：gcloud auth login")
+        sys.exit(f"❌ 取不到上傳密碼（task-token）：{last_line(err)[:300]}\n" + relogin)
     return out
 
 
