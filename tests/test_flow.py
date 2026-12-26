@@ -138,6 +138,8 @@ def env(tmp_path):
     s.evaluation_report = True
     line = FakeLine()
     bot = Bot(settings=s, db=_make_db(), line=line, llm=FakeLLM())
+    # 測試資料大多在 2026-11 下旬：固定「現在」，避免真實日期往後走，問題頁「最近 30 天」就看不到這些資料
+    bot.now = lambda: datetime(2026, 11, 25, 12, 0, tzinfo=TZ)
     client = TestClient(create_app(bot, start_scheduler=False))
     return bot, line, client
 
@@ -1336,6 +1338,35 @@ def test_daily_update_sync_api_and_tab(env):
     page = client.post("/admin/fixes/check", data={"md": md.replace("2026-12-07", "2026-12-08")}, headers=origin).text
     assert "每日更新報告" in page and "確認套用" in page
     assert client.post("/sync/report", content=b"# not a report", headers=H).json()["ok"] is False
+
+
+def test_daily_catches_up_after_skipped_days(env):
+    """幾天沒比對：起點是上次「每日更新」比對的版本（不被系統更新報告推進）、提示要列每一天的修改、
+    之前已經列過的新功能不重複列。"""
+    bot, line, client = env
+    sid = bot.systems.ids()[0]
+    day1 = datetime(2026, 12, 1, 21, 0, tzinfo=TZ)
+
+    def daily(date, rng, version, features):
+        body = "\n".join(f"### {n}. {t}\n- 說明：{t}\n- 修改日期：{date}" for n, t in enumerate(features, 1)) or "（無）"
+        return (f"# 每日更新報告\n- 系統：{sid}\n- 日期：{date}\n- commit 範圍：{rng}\n- 檢查版本：{version}\n\n"
+                f"## 已解決的問題\n（無）\n\n## 部分解決的問題\n（無）\n\n## 新功能\n{body}\n\n## 其他修改\n（無）\n")
+
+    pipeline.apply_daily_report(bot.db, bot.systems, daily("2026-12-01", "a1..b2", "b2", ["排班表匯出 Excel"]), day1)
+    assert pipeline.last_compared(bot.db, sid) == "b2"
+    # 中間有人上傳「系統更新報告」把 last_update_commit 推到 c3：每日更新的起點仍是 b2
+    bot.db.set_kv(f"last_update_commit:{sid}", "c3")
+    assert next(x for x in pipeline.sync_status(bot.db, bot.systems) if x["id"] == sid)["last_version"] == "b2"
+    assert "上次比對的版本：b2" in pipeline.team_prompt(bot.db, bot.systems, [sid], day1)
+    prompt = pipeline.daily_prompt(bot.db, bot.systems, sid, "b2", "d4", day1)
+    assert "跨好幾天" in prompt and "每一天的修改都要列" in prompt
+    # 12/9 才再比對：12/2～12/8 的新功能列在 12/9；12/1 已列過的不重複
+    day9 = datetime(2026, 12, 9, 21, 0, tzinfo=TZ)
+    pipeline.apply_daily_report(bot.db, bot.systems, daily("2026-12-09", "b2..d4", "d4",
+                                ["排班表匯出Excel", "個案照片上傳", "請假提醒視窗"]), day9)
+    titles = [x["title"] for x in bot.db.daily("2026-12-09", sid)["features"]]
+    assert titles == ["個案照片上傳", "請假提醒視窗"]
+    assert pipeline.last_compared(bot.db, sid) == "d4"
 
 
 def test_team_download_and_multi_system_upload(env, tmp_path):

@@ -69,7 +69,7 @@ marked（公告頁「只標記已公告」的紀錄：`pipeline.record_marked`�
 | `changes` | 系統修改紀錄（修改回報、更新報告、手動完成、每日更新 `kind: daily`） |
 | `daily_updates` | 每日更新：id＝`{日期}_{系統}`；`range`（commit 範圍）、`version`、`resolved`／`partial`／`features`／`others`（清單）、`no_update`、`runs`。同一天跑多次會合併 |
 | `accounts` | 各單位登入各系統的帳號密碼：id＝groupId；`group_id`、`items`（JSON：`system_id`、`account`、`password`、`note`）、`updated_at`。刻意不放在 `groups`，不進統計、報表、Claude 提示；只在單位列表（直接顯示帳號、密碼、備註，網址可點；✏️ 編輯開對話框，表單在 `_accounts.html`）與群組頁出現，存檔都是 `/admin/groups/{id}/accounts`（帶 `next` 回原頁） |
-| `kv` | 雜項：`last_update_commit:{系統}`、`system_summary:{系統}` 等 |
+| `kv` | 雜項：`last_update_commit:{系統}`、`last_daily_commit:{系統}`（每日更新比對到的版本）、`system_summary:{系統}` 等 |
 
 時間一律存成含時區（Asia/Taipei）的 ISO 字串，可以直接用字串比較。JSON 類欄位（`message_ids`、`issue_ids`、`notes`、`analysis`）存成字串。
 
@@ -132,7 +132,8 @@ Eva 手動在 Mac 執行 `python3 ~/feedback-bot/tools/david_sync.py`（`--check
 `git pull` 只更新那個分支，連續幾天報「無更新」、漏掉 master 上 20 個 commit）：`git fetch --prune` →
 停在已合併進 master 的分支且沒有未 commit 修改 → 自動切回 master；開發中的分支不動、只提醒；所有追蹤遠端的分支只做快轉（不合併）→
 資料夾不是「乾淨的最新 master」時，Claude Code 在 `~/.david-sync/worktrees/{系統}`（detached worktree）比對。
-比對起點＝上次版本（不在 master 上就用分岔點；第一次看最近 14 天）。有新 commit 或有還沒用最新版比對過的問題（`unchecked`）
+比對起點＝上次版本（`pipeline.last_compared`：每日更新自己記的 `kv last_daily_commit:{系統}` 優先，不被「系統更新報告」推進的 `last_update_commit` 影響；不在 master 上就用分岔點；第一次看最近 14 天）。
+中間幾天沒比對時，比對那天會把這段期間每一天的修改都列上（提示要求、修改日期照 commit），記在比對當天；之前某天已列過的新功能／其他修改不重複列（`_listed_titles`，忽略空白標點）。有新 commit 或有還沒用最新版比對過的問題（`unchecked`）
 才呼叫 `claude -p`（只允許 Read/Grep/Glob/git log/show/diff/blame），否則上傳「無更新」報告。
 分類規則（`pipeline._CLASSIFY_RULES`）：每個 commit 都要歸類，對應收集的問題 → 已解決／部分解決；不是收集的問題、使用者感覺得到的 → 新功能（修錯誤寫「修正：…」）；
 使用者感覺不到的 → 其他修改。報告每項的「更新到 Bitbucket」（`pushed_at`）由工具依 commit 算（`landed_at`：直接推上 master＝commit 時間、經由合併＝合併 commit 時間，

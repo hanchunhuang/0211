@@ -818,11 +818,17 @@ def _checked_version(i: dict) -> str:
         return ""
 
 
+def last_compared(db: DB, system_id: str) -> str:
+    """每日更新上次比對到的版本：每日更新自己記的 last_daily_commit 優先。
+    「系統更新報告」也會更新 last_update_commit，若拿它當起點，那段期間的新功能就不會出現在每日更新。"""
+    return db.get_kv(f"last_daily_commit:{system_id}") or db.get_kv(f"last_update_commit:{system_id}") or ""
+
+
 def sync_status(db: DB, systems: Systems) -> list[dict]:
     """給 Mac 上的同步工具：每個系統的 Bitbucket 位置、上次比對到的版本、還沒用該版本比對過的未解決問題數。"""
     out = []
     for sid, name in systems.options():
-        last = db.get_kv(f"last_update_commit:{sid}") or ""
+        last = last_compared(db, sid)
         open_ = [i for i in db.open_issues() if (i.get("system_id") or UNKNOWN) == sid]
         out.append({"id": sid, "name": name, "repo": systems.get(sid).repo if systems.get(sid) else "",
                     "last_version": last, "open": len(open_),
@@ -879,6 +885,8 @@ _CLASSIFY_RULES = [
     "標題寫使用者看得懂的功能名稱（修錯誤的寫「修正：…」）；相關的好幾個 commit 合成一項；",
     "  - 使用者完全感覺不到的（重構、測試、文件、建置設定）→ 列在「其他修改」，一句話帶過。",
     "- 已經列在「已解決的問題」的修改不要在「新功能」重複列。",
+    "- 這段範圍可能跨好幾天（中間有幾天沒有執行比對）：從上次比對之後每一天的修改都要列，不要只列最近一兩天的；"
+    "每項的「修改日期」照該 commit 的日期填。",
 ]
 
 PUSHED_LABEL = "更新到 Bitbucket"
@@ -987,7 +995,7 @@ def team_prompt(db: DB, systems: Systems, system_ids: list[str], now: datetime) 
     ]
     for sid in system_ids:
         d = systems.get(sid)
-        since = db.get_kv(f"last_update_commit:{sid}") or ""
+        since = last_compared(db, sid)
         lines += [
             f"## 系統：{systems.name(sid)}（代號 {sid}）",
             f"- 程式庫：{(d.repo if d and d.repo else '（未設定）')}",
@@ -1097,6 +1105,10 @@ def apply_daily_report(db: DB, systems: Systems, md: str, now: datetime, author:
             if (i.get("system_id") or UNKNOWN) == sid and i["id"] not in done and _checked_version(i) != version:
                 db.update_issue(i["id"], now, code_check=json.dumps(
                     {"result": "open", "basis": "", "version": version, "at": now.isoformat()}, ensure_ascii=False))
+    # 之前某一天已經列過的新功能／其他修改（例如範圍重疊、補跑）不再重複列
+    listed = _listed_titles(db, sid, date, now)
+    rep.features = [x for x in rep.features if _norm_title(x["title"]) not in listed["features"]]
+    rep.others = [x for x in rep.others if _norm_title(x["title"]) not in listed["others"]]
     res.features, res.others = len(rep.features), len(rep.others)
     # 依日期記錄（同一天跑多次就合併）
     old = db.daily(date, sid) or {}
@@ -1125,9 +1137,26 @@ def apply_daily_report(db: DB, systems: Systems, md: str, now: datetime, author:
         }, now)
     if version:
         db.set_kv(f"last_update_commit:{sid}", version)
+        db.set_kv(f"last_daily_commit:{sid}", version)
         db.set_kv(f"last_update_at:{sid}", now.isoformat())
     res.ok = True
     return res
+
+
+def _norm_title(t: str) -> str:
+    return re.sub(r"[\s\-—–:：,，.。、()（）「」]", "", (t or "").lower())
+
+
+def _listed_titles(db: DB, system_id: str, date: str, now: datetime, days: int = 120) -> dict:
+    """這個系統在 date 之前（最近 days 天）每日更新已經列過的新功能／其他修改標題（比對用、忽略空白標點）。"""
+    start = (now - timedelta(days=days)).strftime("%Y-%m-%d")
+    out = {"features": set(), "others": set()}
+    for d in db.dailies(start, date):
+        if d.get("system_id") != system_id:
+            continue
+        for key in out:
+            out[key] |= {_norm_title(x.get("title") or "") for x in d.get(key) or []}
+    return out
 
 
 def record_resolution(db: DB, issue_id: int, now: datetime, author: str = "") -> None:
