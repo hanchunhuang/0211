@@ -1200,6 +1200,9 @@ def daily_board(db, systems, now: datetime, month: str, system: str) -> dict:
     d = datetime.strptime(min(end, (now + timedelta(days=1)).strftime("%Y-%m-%d")), "%Y-%m-%d") - timedelta(days=1)
     first = datetime.strptime(start, "%Y-%m-%d")
     total = {"resolved": 0, "features": 0, "others": 0, "runs": 0}
+    # 有設定 Bitbucket 程式庫的系統：那天有執行比對、卻沒有它的結果 → 標「沒有比對結果」（工具在這套失敗了）
+    tracked = [sid for sid, _ in systems.options()
+               if (not system or sid == system) and systems.get(sid) and systems.get(sid).repo]
     while d >= first:
         key = d.strftime("%Y-%m-%d")
         items = sorted(by_day.get(key, []), key=lambda x: systems.name(x["system_id"]))
@@ -1207,7 +1210,9 @@ def daily_board(db, systems, now: datetime, month: str, system: str) -> dict:
         for k in ("resolved", "features", "others"):
             total[k] += sums[k]
         total["runs"] += 1 if items else 0
-        days.append({"date": key, "label": f"{d.month}/{d.day}（{_WEEKDAY[d.weekday()]}）", "items": items,
+        have = {x["system_id"] for x in items}
+        missing = [sid for sid in tracked if sid not in have] if items else []
+        days.append({"date": key, "label": f"{d.month}/{d.day}（{_WEEKDAY[d.weekday()]}）", "items": items, "missing": missing,
                      "ran": bool(items), "updated": sum(1 for x in items if not x.get("no_update")), **sums})
         d -= timedelta(days=1)
     return {"month": month, "days": days, "total": total}

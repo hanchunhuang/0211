@@ -20,6 +20,7 @@
 .spill { display: inline-block; font-size: 11.5px; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
 .dstat { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 2px 0; }
 .dstat code { word-break: break-all; }
+.dstat .miss { color: var(--warn); }
 .howto code { white-space: pre-wrap; word-break: break-all; }
 </style>
 <h1>每日更新</h1>
@@ -94,7 +95,8 @@
       {% endfor %}{% endfor %}</div>{% endif %}
   </div>
 </div>
-<div class="dstat sub">{% for x in d['items'] %}<span>{{ sysname(x.system_id) | shortname }}：{% if x.no_update %}無更新{% elif x.range %}<code>{{ x.range }}</code>{% else %}已比對{% endif %}{% if x.runs and x.runs > 1 %}（{{ x.runs }} 次）{% endif %}</span>{% endfor %}</div>
+<div class="dstat sub">{% for x in d['items'] %}<span>{{ sysname(x.system_id) | shortname }}：{% if x.no_update %}無更新{% elif x.range %}<code>{{ x.range }}</code>{% else %}已比對{% endif %}{% if x.runs and x.runs > 1 %}（{{ x.runs }} 次）{% endif %}</span>{% endfor %}
+  {% for sid in d.missing %}<span class="miss">⚠️ {{ sysname(sid) | shortname }}：沒有比對結果（Mac 工具這套系統失敗了，原因看終端機最後的「總結」）</span>{% endfor %}</div>
 {% else %}<div class="muted-day">沒有執行比對</div>{% endif %}
 {% endfor %}
 {% endblock %}

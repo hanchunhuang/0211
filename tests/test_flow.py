@@ -1340,6 +1340,27 @@ def test_daily_update_sync_api_and_tab(env):
     assert client.post("/sync/report", content=b"# not a report", headers=H).json()["ok"] is False
 
 
+def test_daily_page_flags_system_without_result(env, tmp_path):
+    """每日更新頁：那天有執行比對，但某套系統沒有結果（工具在那套失敗）要標出來，不能悄悄不見。"""
+    from feedbackbot.systems import Systems
+    bot, line, client = env
+    (tmp_path / "systems.json").write_text(json.dumps([
+        {"id": "daycare", "name": "日照系統", "repo": "hokiya/daycare"},
+        {"id": "pharma", "name": "藥師雜誌", "repo": "hokiya/pharma"},
+        {"id": "local", "name": "沒有程式庫"},
+    ], ensure_ascii=False), encoding="utf-8")
+    bot.s.systems_file = str(tmp_path / "systems.json")
+    bot.systems = Systems.from_settings(bot.s)
+    now = datetime(2026, 11, 25, 21, 0, tzinfo=TZ)
+    pipeline.apply_daily_report(bot.db, bot.systems,
+                                "# 每日更新報告\n- 系統：pharma\n- 日期：2026-11-25\n- commit 範圍：無更新\n- 檢查版本：abc1234\n", now)
+    bot.s.admin_web_password = "pw"
+    client.post("/admin/login", data={"password": "pw"}, headers={"origin": "http://testserver"})
+    html = client.get("/admin/daily?month=2026-11").text
+    assert "藥師雜誌：無更新" in html and "日照系統：沒有比對結果" in html and "沒有程式庫：沒有比對結果" not in html
+    assert html.count("沒有比對結果") == 1          # 沒執行比對的日子不標
+
+
 def test_daily_catches_up_after_skipped_days(env):
     """幾天沒比對：起點是上次「每日更新」比對的版本（不被系統更新報告推進）、提示要列每一天的修改、
     之前已經列過的新功能不重複列。"""
