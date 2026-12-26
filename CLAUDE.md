@@ -133,7 +133,7 @@ Eva 手動在 Mac 執行 `python3 ~/feedback-bot/tools/david_sync.py`（`--check
 停在已合併進 master 的分支且沒有未 commit 修改 → 自動切回 master；開發中的分支不動、只提醒；所有追蹤遠端的分支只做快轉（不合併）→
 資料夾不是「乾淨的最新 master」時，Claude Code 在 `~/.david-sync/worktrees/{系統}`（detached worktree）比對。
 比對起點＝上次版本（`pipeline.last_compared`：每日更新自己記的 `kv last_daily_commit:{系統}` 優先，不被「系統更新報告」推進的 `last_update_commit` 影響；不在 master 上就用分岔點；第一次看最近 14 天）。
-中間幾天沒比對時，比對那天會把這段期間每一天的修改都列上（提示要求、修改日期照 commit），記在比對當天；之前某天已列過的新功能／其他修改不重複列（`_listed_titles`，忽略空白標點）。有新 commit 或有還沒用最新版比對過的問題（`unchecked`）
+中間幾天沒比對時，比對那天會把這段期間每一天的修改都列上（提示要求、修改日期照 commit），記在比對當天；之前某天已列過的新功能／其他修改不重複列（`_listed_titles`，忽略空白標點）。要補列以前漏掉的：`david_sync.py --days 30`（這次不管上次版本，看最近 N 天）。有新 commit 或有還沒用最新版比對過的問題（`unchecked`）
 才呼叫 `claude -p`（只允許 Read/Grep/Glob/git log/show/diff/blame），否則上傳「無更新」報告。
 分類規則（`pipeline._CLASSIFY_RULES`）：每個 commit 都要歸類，對應收集的問題 → 已解決／部分解決；不是收集的問題、使用者感覺得到的 → 新功能（修錯誤寫「修正：…」）；
 使用者感覺不到的 → 其他修改。報告每項的「更新到 Bitbucket」（`pushed_at`）由工具依 commit 算（`landed_at`：直接推上 master＝commit 時間、經由合併＝合併 commit 時間，

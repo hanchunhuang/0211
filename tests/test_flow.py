@@ -1784,6 +1784,8 @@ def test_david_sync_tool_branches_and_pushed_time(tmp_path):
     assert d.fmt_time(d.landed_at(ws, direct, main)) == "2026-12-10 11:30"      # 直接推的＝commit 時間
     assert d.since_version(ws, main, fix[:8]) == (fix[:8], "")
     assert "第一次比對" in d.since_version(ws, main, "")[1]
+    since, note = d.since_version(ws, main, fix[:8], days=3650)
+    assert "補比對" in note and since and since != fix[:8]   # --days：不管上次版本，從很久以前開始看
 
     # 正在開發、還沒合併的分支：不切換、不動，master 仍快轉；比對用獨立資料夾
     sh(ws, "checkout", "-qb", "feature/wip")

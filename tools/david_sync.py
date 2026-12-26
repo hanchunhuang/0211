@@ -350,8 +350,15 @@ def compare_dir(repo, main, sid):
     return wt, True
 
 
-def since_version(repo, main, last):
-    """這次要看的 commit 起點：上次比對的版本；找不到就用分岔點；第一次則看最近幾天。回傳 (起點, 說明)。"""
+def since_version(repo, main, last, days=0):
+    """這次要看的 commit 起點：上次比對的版本；找不到就用分岔點；第一次則看最近幾天。回傳 (起點, 說明)。
+    days > 0（--days）：不管上次版本，直接從 days 天前開始看（補列之前漏掉的新功能；已經列過的伺服器會略過）。"""
+    if days > 0:
+        _, old, _ = git(repo, "rev-list", "-1", f"--before={days} days ago", main)
+        if not old:
+            _, roots, _ = git(repo, "rev-list", "--max-parents=0", main)
+            old = last_line(roots)
+        return short(repo, old), f"補比對：從 {days} 天前開始看（已經列過的新功能不會重複列）"
     if last and rev(repo, last):
         if is_ancestor(repo, last, main):
             return short(repo, last), ""
@@ -538,6 +545,8 @@ def main():
     ap.add_argument("--project", default="hokiyachatbot", help="Firebase / GCP 專案（取上傳密碼用）")
     ap.add_argument("--only", default="", help="只跑這個系統代號，例如 daycare")
     ap.add_argument("--no-clone", action="store_true", help="本機沒有的系統不要自動下載")
+    ap.add_argument("--days", type=int, default=0,
+                    help="補比對：這次不管上次比對到哪，直接看最近 N 天的 commit（補列之前漏掉的新功能，已列過的不重複）")
     args = ap.parse_args()
 
     base = Path(os.path.expanduser(args.dir))
@@ -598,13 +607,13 @@ def main():
         for w in warns:
             print(f"   ⚠️ {w}")
         head = short(r, main)
-        since, since_note = since_version(r, main, s.get("last_version") or "")
+        since, since_note = since_version(r, main, s.get("last_version") or "", args.days)
         if since_note:
             print(f"   ℹ️ {since_note}")
         new_commits = bool(since) and since != head
         print(f"   Bitbucket {main}：{since or '（第一次）'} → {head}"
               + (f"（{count(r, f'{since}..{main}')} 個新 commit）" if new_commits else "（沒有新的 commit）"))
-        if not new_commits and s.get("unchecked", 0) == 0 and s.get("last_version"):
+        if not new_commits and s.get("unchecked", 0) == 0 and s.get("last_version") and not args.days:
             md = f"{HEADER}\n- 系統：{sid}\n- 日期：{today}\n- commit 範圍：無更新\n- 檢查版本：{head}\n"
         else:
             try:
