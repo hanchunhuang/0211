@@ -420,6 +420,7 @@ class ParsedDaily:
     features: list[dict] = field(default_factory=list)   # {"title","how","where","commits"}
     others: list[dict] = field(default_factory=list)
     checked: bool = False          # 有「## 已解決的問題」等段落＝真的用 Claude Code 比對過
+    backfill: bool = False         # 「- 補比對：…」（david_sync.py --days）：版本沒變也要列新功能
     errors: list[str] = field(default_factory=list)
 
     @property
@@ -506,6 +507,8 @@ def parse_daily(text: str) -> ParsedDaily:
                     rep.version = v
                 elif k.lower().startswith("commit"):
                     rep.commit_range = v
+                elif k == "補比對":
+                    rep.backfill = True
             continue
         if item is None:
             continue

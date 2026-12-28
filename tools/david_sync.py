@@ -658,6 +658,8 @@ def main():
                 ts = [landed_at(_r, c, _main) for c in commits]
                 return fmt_time(max(ts)) if any(ts) else ""
             md = fill_pushed(md, when)
+            if args.days:  # 讓 David 知道這是補比對：版本沒變也要列新功能（已經列過的仍會略過）
+                md = md.replace(HEADER + "\n", f"{HEADER}\n- 補比對：最近 {args.days} 天\n", 1)
         path = REPORT_DIR / f"{today}-{dt.datetime.now().strftime('%H%M')}-{sid}.md"
         path.write_text(md, encoding="utf-8")
         res = david.upload(md)

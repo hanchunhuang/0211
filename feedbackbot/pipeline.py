@@ -1062,6 +1062,7 @@ def apply_daily_report(db: DB, systems: Systems, md: str, now: datetime, author:
     date = rep.date or now.strftime("%Y-%m-%d")
     res.system_id, res.date, res.no_update = sid, date, rep.no_update and not (rep.resolved or rep.partial)
     version = rep.version or (rep.commit_range.split("..")[-1].strip() if ".." in rep.commit_range else "")
+    prev = last_compared(db, sid)
     label = f"📅 每日更新 {date[5:].replace('-', '/')}" + (f"（版本 {version}）" if version else "")
     resolved_rows, partial_rows = [], []
     for it in rep.resolved:
@@ -1105,6 +1106,16 @@ def apply_daily_report(db: DB, systems: Systems, md: str, now: datetime, author:
             if (i.get("system_id") or UNKNOWN) == sid and i["id"] not in done and _checked_version(i) != version:
                 db.update_issue(i["id"], now, code_check=json.dumps(
                     {"result": "open", "basis": "", "version": version, "at": now.isoformat()}, ensure_ascii=False))
+    # 這個版本上次就比對過了（沒有新的 commit，只是重新檢查問題）：報告裡的新功能／其他修改都是舊的。
+    # 踩過的坑：Claude 沒照「沒有新 commit 就寫（無）」，自己看最近 30 天，把一個月前的修改又列在今天。
+    stale = bool(version) and _same_commit(version, prev) and not rep.backfill
+    if stale and (rep.features or rep.others):
+        res.warnings.append(f"版本 {version} 上次已經比對過（沒有新的 commit），"
+                            f"略過報告裡的 {len(rep.features)} 項新功能、{len(rep.others)} 項其他修改")
+        rep.features, rep.others = [], []
+    if stale:
+        rep.commit_range = "無更新"
+        res.no_update = not (resolved_rows or partial_rows)
     # 之前某一天已經列過的新功能／其他修改（例如範圍重疊、補跑）不再重複列
     listed = _listed_titles(db, sid, date, now)
     rep.features = [x for x in rep.features if _norm_title(x["title"]) not in listed["features"]]
@@ -1141,6 +1152,12 @@ def apply_daily_report(db: DB, systems: Systems, md: str, now: datetime, author:
         db.set_kv(f"last_update_at:{sid}", now.isoformat())
     res.ok = True
     return res
+
+
+def _same_commit(a: str, b: str) -> bool:
+    """兩個 commit 代號是否相同（長短不同的縮寫也算）。"""
+    a, b = (a or "").strip().lower(), (b or "").strip().lower()
+    return bool(a and b) and (a.startswith(b) or b.startswith(a)) and min(len(a), len(b)) >= 7
 
 
 def _norm_title(t: str) -> str:

@@ -1390,6 +1390,33 @@ def test_daily_catches_up_after_skipped_days(env):
     assert pipeline.last_compared(bot.db, sid) == "d4"
 
 
+def test_daily_same_version_ignores_old_features(env):
+    """沒有新 commit（版本和上次比對的一樣）只是重新檢查問題時，Claude 若自己看了舊的 commit、
+    把一個月前的修改又列成新功能，不要記到今天；補比對（--days）才照列。"""
+    bot, line, client = env
+    sid = bot.systems.ids()[0]
+
+    def daily(date, rng, version, features, extra=""):
+        body = "\n".join(f"### {n}. {t}\n- 說明：{t}" for n, t in enumerate(features, 1)) or "（無）"
+        return (f"# 每日更新報告\n- 系統：{sid}\n{extra}- 日期：{date}\n- commit 範圍：{rng}\n- 檢查版本：{version}\n\n"
+                f"## 已解決的問題\n（無）\n\n## 部分解決的問題\n（無）\n\n## 新功能\n{body}\n\n## 其他修改\n（無）\n")
+
+    d26 = datetime(2026, 12, 26, 10, 0, tzinfo=TZ)
+    pipeline.apply_daily_report(bot.db, bot.systems, daily("2026-12-26", "2972f58a..4c269c5f", "4c269c5f",
+                                ["照顧日誌強化"]), d26)
+    d28 = datetime(2026, 12, 28, 10, 0, tzinfo=TZ)
+    res = pipeline.apply_daily_report(bot.db, bot.systems, daily("2026-12-28", "93f723dc..4c269c5f", "4c269c5f",
+                                      ["電子簽署（契約書範本）", "回饋問題修正：回到頂端按鈕"]), d28)
+    assert res.ok and res.features == 0 and any("上次已經比對過" in w for w in res.warnings)
+    day = bot.db.daily("2026-12-28", sid)
+    assert day["features"] == [] and day["no_update"] and day["range"] == ""
+    # 補比對：版本沒變也照列（之前列過的仍略過）
+    res = pipeline.apply_daily_report(bot.db, bot.systems, daily("2026-12-28", "93f723dc..4c269c5f", "4c269c5f",
+                                      ["照顧日誌強化", "電子簽署（契約書範本）"], "- 補比對：最近 30 天\n"), d28)
+    assert res.features == 1
+    assert [x["title"] for x in bot.db.daily("2026-12-28", sid)["features"]] == ["電子簽署（契約書範本）"]
+
+
 def test_team_download_and_multi_system_upload(env, tmp_path):
     """協作：後台下載未解決問題（給 Claude 的指示）→ 夥伴的 Claude 產生多個系統的報告 → 一次上傳，記下修改人與日期。"""
     bot, line, client = env
