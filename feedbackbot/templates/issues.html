@@ -99,7 +99,7 @@ dialog.st input[type=text] { width: 100%; }
 </details>
 {% if checked %}<div class="card" style="margin-bottom:10px;border-color:var(--good)">✅ 問題檢查報告已套用：判斷已解決的問題已標記完成（在「待公告」可以產生公告），其他問題下方顯示 🔍 檢查結果。</div>{% endif %}
 <div class="sub" style="margin-bottom:8px">🔄 想知道哪些問題已經被最新程式解掉？到「<a href="/admin/daily">每日更新</a>」看比對結果（在 Mac 執行 <code>david_sync.py</code>）。</div>
-<p class="sub" style="margin:0">流程：<b>待處理</b> →（📋 複製給 Claude 修改）→ <b>✅ 回報處理結果</b> → <b>待公告</b> → 📣 產生公告、發送到群組 → <b>已完成</b>。每個問題右邊的「狀態 ▾」可以隨時改（處理中、已完成不用公告、不處理…，按錯也能改回來），改的時候可以寫備註、署名，會記在問題的協作備註；也可以勾選多個一次改。</p>
+<p class="sub" style="margin:0">流程：<b>待處理</b> →（📋 複製給 Claude 修改）→ <b>✅ 回報處理結果</b> → <b>待公告</b> → 📣 產生公告、發送到群組 → <b>已完成</b>。每個問題右邊的「狀態 ▾」可以隨時改（處理中、已完成不用公告、不處理…，按錯也能改回來），改的時候可以寫備註、署名，會記在問題的協作備註；也可以勾選多個一次改。預設列出全部問題、標示目前狀態；剛改過狀態的問題會留在畫面上，不會因為篩選而不見。</p>
 
 {% for d in board.day_list %}
 <div class="day"><h2>{{ d.label }}</h2><span class="sub">{{ d['items'] | length }} 個問題{% if d.need %}・需要處理 {{ d.need }}{% endif %}</span>

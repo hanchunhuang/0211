@@ -18,7 +18,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlparse
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -328,11 +328,12 @@ def build_router(get_bot: Callable) -> APIRouter:
 
     # ------------------------------------------------------------ 問題
     @r.get("/issues", response_class=HTMLResponse)
-    def issues(request: Request, stage: str = "need", kind: str = "", group: str = "", system: str = "",
-               days: str = "30", scope: str = "", checked: int = 0):
+    def issues(request: Request, stage: str = "all", kind: str = "", group: str = "", system: str = "",
+               days: str = "30", scope: str = "", checked: int = 0, keep: str = ""):
         bot = get_bot()
         pipeline.dedupe_drafts(bot.db, bot.now())
-        board = issue_board(bot.db, bot.systems, bot.now(), stage, kind, group, system, days, scope)
+        board = issue_board(bot.db, bot.systems, bot.now(), stage, kind, group, system, days, scope,
+                            keep={int(x) for x in keep.split(",") if x.isdigit()})
         here = str(request.url.path) + (f"?{request.url.query}" if request.url.query else "")
         return render(request, "issues.html", board=board, stage=board["stage"], kind=kind, group=group,
                       system=system, scope=scope, days=board["days"], groups=bot.db.groups(), label=bot.db.group_label, here=here,
@@ -708,7 +709,7 @@ def build_router(get_bot: Callable) -> APIRouter:
             elif action == "done":
                 pipeline.finish_quietly(bot.db, iid, bot.now(), note.strip())
             log_status(iid, before, action, note, author)
-        return remember_author(back(_safe_next(next) if next else "/admin/issues"), request, author)
+        return remember_author(back(_keep_next(_safe_next(next), ids) if next else "/admin/issues"), request, author)
 
     @r.post("/issues/{iid}/status")
     def issue_status(request: Request, iid: int, action: str = Form(...), note: str = Form(""), next: str = Form(""),
@@ -733,7 +734,8 @@ def build_router(get_bot: Callable) -> APIRouter:
         elif action == "fixed" and i["status"] == "resolved":   # 已完成 → 改回待公告
             bot.db.update_issue(iid, bot.now(), announced_at=None)
         log_status(iid, before, action, note, author)
-        return remember_author(back(_safe_next(next) if next else f"/admin/issues/{iid}"), request, author)
+        return remember_author(back(_keep_next(_safe_next(next), [iid]) if next else f"/admin/issues/{iid}"),
+                               request, author)
 
     # ------------------------------------------------------------ 公告
     @r.get("/announcements", response_class=HTMLResponse)
@@ -863,6 +865,18 @@ def build_router(get_bot: Callable) -> APIRouter:
     router.include_router(public)
     router.include_router(r)
     return router
+
+
+def _keep_next(url: str, ids) -> str:
+    """改完狀態回到問題列表時，帶上 keep=剛改的問題：就算不符合目前的篩選也照樣列出、不會不見。"""
+    if not url.startswith("/admin/issues?") and url.split("#")[0] != "/admin/issues":
+        return url
+    base, _, frag = url.partition("#")
+    path, _, query = base.partition("?")
+    qs = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if k != "keep"]
+    old = [x for k, v in parse_qsl(query) if k == "keep" for x in v.split(",") if x.isdigit()]
+    keep = list(dict.fromkeys(old + [str(i) for i in ids]))[-50:]
+    return f"{path}?{urlencode(qs + [('keep', ','.join(keep))], safe=',')}" + (f"#{frag}" if frag else "")
 
 
 def _safe_next(url: str) -> str:
@@ -1131,8 +1145,8 @@ def build_unit_report(db, systems, now: datetime, period: str, date: str, group:
 # ====================================================================== 問題看板（以日期為主）
 
 STAGES = {
-    "need": "需要處理", "todo": "待處理", "doing": "處理中", "fixed": "待公告",
-    "announced": "已完成", "wontfix": "不處理", "all": "全部",
+    "all": "全部", "need": "需要處理", "todo": "待處理", "doing": "處理中", "fixed": "待公告",
+    "announced": "已完成", "wontfix": "不處理",
 }
 _WEEKDAY = "一二三四五六日"
 
@@ -1148,9 +1162,11 @@ def _stage_label(i: dict | None) -> str:
 
 
 def issue_board(db, systems, now: datetime, stage: str, kind: str, group: str, system: str, days: str,
-                scope: str = "") -> dict:
-    """問題依「最近回報日期」分組；每個問題算出目前在哪個階段（待處理→處理中→待公告→已完成）。"""
-    stage = stage if stage in STAGES else "need"
+                scope: str = "", keep: set[int] | None = None) -> dict:
+    """問題依「最近回報日期」分組；每個問題算出目前在哪個階段（待處理→處理中→待公告→已完成）。
+    keep：剛改過狀態的問題，就算不符合目前的階段篩選也照樣列出（標示新狀態），不會從畫面消失。"""
+    stage = stage if stage in STAGES else "all"
+    keep = keep or set()
     days = days if days in ("7", "30", "all") else "30"
     since = "" if days == "all" else (now - timedelta(days=int(days) - 1)).strftime("%Y-%m-%d")
     data = Snapshot(db)
@@ -1193,7 +1209,8 @@ def issue_board(db, systems, now: datetime, stage: str, kind: str, group: str, s
         counts["all"] += 1
         if r["stage"] in ("todo", "doing", "fixed"):
             counts["need"] += 1
-        if stage == "all" or r["stage"] == stage or (stage == "need" and r["stage"] in ("todo", "doing", "fixed")):
+        if (stage == "all" or r["stage"] == stage or r["id"] in keep
+                or (stage == "need" and r["stage"] in ("todo", "doing", "fixed"))):
             out.append(r)
     for r in out:
         r["brief"] = pipeline.fix_prompt(db, systems, r["id"]) if r["stage"] in ("todo", "doing") else ""

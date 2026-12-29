@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from feedbackbot import pipeline
+from feedbackbot.admin import _keep_next
 from feedbackbot.app import Bot, create_app
 from feedbackbot.config import Settings
 from feedbackbot.db import DB
@@ -1046,7 +1047,7 @@ def test_issue_board_by_date_with_quick_actions(env, monkeypatch):
     # 一鍵不處理，回到列表
     r = client.post(f"/admin/issues/{b}/status", data={"action": "wontfix", "next": "/admin/issues?stage=need"},
                     headers=origin, follow_redirects=False)
-    assert r.headers["location"] == "/admin/issues?stage=need" and bot.db.issue(b)["status"] == "wontfix"
+    assert r.headers["location"] == f"/admin/issues?stage=need&keep={b}" and bot.db.issue(b)["status"] == "wontfix"
     # 回報處理結果 → 待公告
     client.post(f"/admin/issues/{a}/resolve", data={"note": "匯出加上出貨日期", "location": "訂單 → 匯出",
                                                      "next": "/admin/issues"}, headers=origin)
@@ -1155,9 +1156,31 @@ def test_issue_board_bulk_wontfix(env):
     assert 'id="bulk"' in html and "全選這天" in html and f'name="ids" value="{b}"' in html
     r = client.post("/admin/issues/bulk", data={"ids": [a, b], "action": "wontfix", "next": "/admin/issues?stage=need"},
                     headers=origin, follow_redirects=False)
-    assert r.headers["location"] == "/admin/issues?stage=need"
+    assert r.headers["location"] == f"/admin/issues?stage=need&keep={a},{b}"
     assert bot.db.issue(b)["status"] == "wontfix" and bot.db.issue(a)["status"] == "resolved"
     assert client.post("/admin/issues/bulk", data={"ids": [b], "action": "wontfix"}).status_code == 403   # 跨站擋下
+
+
+def test_issue_board_changed_issue_stays_visible(env):
+    """問題頁預設列出全部問題、標示目前狀態；在「待處理」等篩選下改了狀態，那個問題留在畫面上（標新狀態），不會不見。"""
+    bot, line, client = env
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"), text_ev(GA, "U3", "可以加庫存提醒嗎"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    bot.now = lambda: datetime(2026, 11, 22, 10, 0, tzinfo=TZ)
+    a, b = issue_by_title(bot, "匯出缺出貨日期")["id"], issue_by_title(bot, "低庫存提醒")["id"]
+    pipeline.finish_quietly(bot.db, b, bot.now())
+    bot.s.admin_web_password = "pw"
+    h = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=h)
+    html = client.get("/admin/issues").text
+    assert f"#{a} " in html and f"#{b} " in html                       # 預設全部：已完成的也列出
+    r = client.post(f"/admin/issues/{a}/status", data={"action": "start", "next": f"/admin/issues?stage=todo#i{a}"},
+                    headers=h, follow_redirects=False)
+    assert r.headers["location"] == f"/admin/issues?stage=todo&keep={a}#i{a}"
+    assert f"#{a} " in client.get(r.headers["location"].split("#")[0]).text    # 已經不是待處理，仍然列出
+    assert f"#{a} " not in client.get("/admin/issues?stage=todo").text         # 重新篩選才照條件
+    assert _keep_next("/admin/issues/5", [5]) == "/admin/issues/5"
+    assert _keep_next(f"/admin/issues?stage=todo&keep={a}", [b]) == f"/admin/issues?stage=todo&keep={a},{b}"
 
 
 def test_open_issue_lines_keep_full_text(env):
