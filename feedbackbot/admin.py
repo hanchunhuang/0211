@@ -336,7 +336,8 @@ def build_router(get_bot: Callable) -> APIRouter:
         here = str(request.url.path) + (f"?{request.url.query}" if request.url.query else "")
         return render(request, "issues.html", board=board, stage=board["stage"], kind=kind, group=group,
                       system=system, scope=scope, days=board["days"], groups=bot.db.groups(), label=bot.db.group_label, here=here,
-                      STAGES=STAGES, RESULTS=fixreport.RESULTS, checked=checked)
+                      STAGES=STAGES, RESULTS=fixreport.RESULTS, checked=checked,
+                      author=unquote(request.cookies.get("fbot_author", "")))
 
     @r.get("/issues/{iid}", response_class=HTMLResponse)
     def issue_detail(request: Request, iid: int):
@@ -384,11 +385,7 @@ def build_router(get_bot: Callable) -> APIRouter:
             raise HTTPException(404)
         if text.strip():
             bot.db.add_issue_note(iid, author.strip()[:40] or "（未署名）", text.strip()[:2000], bot.now())
-        resp = back(f"/admin/issues/{iid}#notes")
-        if author.strip():  # 記住署名，下次不用再打
-            resp.set_cookie("fbot_author", quote(author.strip()[:40]), max_age=365 * 86400, httponly=True,
-                            secure=_is_https(request, bot.s), samesite="lax", path="/admin")
-        return resp
+        return remember_author(back(f"/admin/issues/{iid}#notes"), request, author)
 
     @r.post("/issues/{iid}/merge")
     def issue_merge(iid: int, target: int = Form(...), author: str = Form("")):
@@ -678,28 +675,49 @@ def build_router(get_bot: Callable) -> APIRouter:
             pipeline.make_manual(bot.db, iid, bot.now(), author)
         return back(f"/admin/issues/{iid}")
 
+    def remember_author(resp, request: Request, author: str):
+        """記住署名（cookie），下次不用再打。"""
+        if author.strip():
+            resp.set_cookie("fbot_author", quote(author.strip()[:40]), max_age=365 * 86400, httponly=True,
+                            secure=_is_https(request, get_bot().s), samesite="lax", path="/admin")
+        return resp
+
+    def log_status(iid: int, before: str, action: str, note: str, author: str) -> None:
+        """改狀態記一則協作備註：誰、從什麼改成什麼、為什麼。"""
+        bot = get_bot()
+        after = _stage_label(bot.db.issue(iid))
+        if after == before and not note.strip():
+            return
+        text = f"🔄 狀態：{before} → {after}" + (f"\n{note.strip()[:2000]}" if note.strip() else "")
+        bot.db.add_issue_note(iid, author.strip()[:40] or "（未署名）", text, bot.now())
+
     @r.post("/issues/bulk")
-    def issues_bulk(ids: list[int] = Form([]), action: str = Form(...), next: str = Form("")):
-        """問題頁勾選多個問題，一次標記「不處理」「處理中」或「已完成（不用公告）」。"""
+    def issues_bulk(request: Request, ids: list[int] = Form([]), action: str = Form(...), next: str = Form(""),
+                    note: str = Form(""), author: str = Form("")):
+        """問題頁勾選多個問題，一次標記「不處理」「處理中」或「已完成（不用公告）」，可附備註。"""
         bot = get_bot()
         for iid in ids:
             i = bot.db.issue(iid)
             if not i or i["status"] in CLOSED:
                 continue
+            before = _stage_label(i)
             if action == "wontfix":
-                pipeline.resolve_issue(bot.db, iid, "", "", bot.now(), status="wontfix")
+                pipeline.resolve_issue(bot.db, iid, note.strip(), "", bot.now(), status="wontfix")
             elif action == "start" and i["status"] != "in_progress":
                 bot.db.update_issue(iid, bot.now(), status="in_progress")
             elif action == "done":
-                pipeline.finish_quietly(bot.db, iid, bot.now())
-        return back(_safe_next(next) if next else "/admin/issues")
+                pipeline.finish_quietly(bot.db, iid, bot.now(), note.strip())
+            log_status(iid, before, action, note, author)
+        return remember_author(back(_safe_next(next) if next else "/admin/issues"), request, author)
 
     @r.post("/issues/{iid}/status")
-    def issue_status(iid: int, action: str = Form(...), note: str = Form(""), next: str = Form("")):
+    def issue_status(request: Request, iid: int, action: str = Form(...), note: str = Form(""), next: str = Form(""),
+                     author: str = Form("")):
         bot = get_bot()
         if not bot.db.issue(iid):
             raise HTTPException(404)
         i = bot.db.issue(iid)
+        before = _stage_label(i)
         if action == "reopen":
             pipeline.reopen_issue(bot.db, iid, bot.now())
         elif action == "start":
@@ -714,7 +732,8 @@ def build_router(get_bot: Callable) -> APIRouter:
             pipeline.finish_quietly(bot.db, iid, bot.now(), note.strip())
         elif action == "fixed" and i["status"] == "resolved":   # 已完成 → 改回待公告
             bot.db.update_issue(iid, bot.now(), announced_at=None)
-        return back(_safe_next(next) if next else f"/admin/issues/{iid}")
+        log_status(iid, before, action, note, author)
+        return remember_author(back(_safe_next(next) if next else f"/admin/issues/{iid}"), request, author)
 
     # ------------------------------------------------------------ 公告
     @r.get("/announcements", response_class=HTMLResponse)
@@ -1116,6 +1135,16 @@ STAGES = {
     "announced": "已完成", "wontfix": "不處理", "all": "全部",
 }
 _WEEKDAY = "一二三四五六日"
+
+
+def _stage_label(i: dict | None) -> str:
+    """協作備註用的狀態名稱（不查公告，所以已解決但沒整批標記的都算「待公告」）。"""
+    st = (i or {}).get("status")
+    if st == "wontfix":
+        return STAGES["wontfix"]
+    if st == "resolved":
+        return STAGES["announced"] if i.get("announced_at") else STAGES["fixed"]
+    return STAGES["doing"] if st == "in_progress" else STAGES["todo"]
 
 
 def issue_board(db, systems, now: datetime, stage: str, kind: str, group: str, system: str, days: str,

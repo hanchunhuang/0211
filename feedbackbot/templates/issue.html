@@ -106,7 +106,11 @@
         {% if i.fixed_by or i.fixed_on or i.pushed_at %}<p class="sub">修改人：{{ i.fixed_by or '—' }}{% if i.fixed_on %}・修改日期：{{ i.fixed_on }}{% endif %}{% if i.pushed_at %}・⬆️ 更新到 Bitbucket：{{ i.pushed_at }}{% endif %}</p>{% endif %}
         {% if commits %}<p class="sub">commit：{{ commits | join(', ') }}（{{ '自動配對' if i.auto_resolved else '手動' }}）</p>{% endif %}
         <p class="sub">{{ i.resolved_at | t }}</p>
-        <form method="post" action="/admin/issues/{{ i.id }}/status"><input type="hidden" name="action" value="reopen"><button>改回未完成</button></form>
+        <form method="post" action="/admin/issues/{{ i.id }}/status" style="display:flex;gap:6px;flex-wrap:wrap">
+          <input type="hidden" name="action" value="reopen">
+          <input type="text" name="note" placeholder="備註（選填）" aria-label="備註" maxlength="2000" style="flex:1 1 12em">
+          <input type="text" name="author" value="{{ author }}" placeholder="署名" aria-label="署名" maxlength="40" style="width:7em">
+          <button>改回未完成</button></form>
       {% elif i.status == 'merged' %}
         <p>這個問題的回饋已經併入 <a href="/admin/issues/{{ i.merged_into }}">#{{ i.merged_into }}</a>，請到那裡處理。</p>
       {% else %}
@@ -121,7 +125,8 @@
         </form>
         <form method="post" action="/admin/issues/{{ i.id }}/status" style="display:flex;gap:6px;flex-wrap:wrap">
           {% if i.status != 'in_progress' %}<button name="action" value="start">標記處理中</button>{% endif %}
-          <input type="text" name="note" placeholder="不處理的原因" aria-label="不處理的原因">
+          <input type="text" name="note" placeholder="備註／不處理的原因（選填）" aria-label="備註" maxlength="2000" style="flex:1 1 12em">
+          <input type="text" name="author" value="{{ author }}" placeholder="署名" aria-label="署名" maxlength="40" style="width:7em">
           <button name="action" value="wontfix">不處理</button>
         </form>
       {% endif %}

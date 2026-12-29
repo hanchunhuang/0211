@@ -1105,6 +1105,41 @@ def test_issue_status_select_and_undo(env):
     assert bot.db.issue(a)["announced_at"]
 
 
+def test_issue_status_change_with_note(env):
+    """改狀態時可以寫備註、署名：記成協作備註（誰、從什麼改成什麼、為什麼），署名下次自動帶入。"""
+    bot, line, client = env
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"), text_ev(GA, "U3", "可以加庫存提醒嗎"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    bot.now = lambda: datetime(2026, 11, 22, 10, 0, tzinfo=TZ)
+    a, b = issue_by_title(bot, "匯出缺出貨日期")["id"], issue_by_title(bot, "低庫存提醒")["id"]
+    bot.s.admin_web_password = "pw"
+    h = {"origin": "http://testserver"}
+    client.post("/admin/login", data={"password": "pw"}, headers=h)
+    html = client.get("/admin/issues").text
+    assert 'id="stdlg"' in html and 'name="author"' in html
+
+    def notes(iid):
+        return json.loads(bot.db.issue(iid).get("notes") or "[]")
+
+    client.post(f"/admin/issues/{a}/status", data={"action": "start", "note": "becca 下週處理", "author": "Eva"}, headers=h)
+    n = notes(a)[-1]
+    assert n["author"] == "Eva" and "待處理 → 處理中" in n["text"] and "becca 下週處理" in n["text"]
+    assert 'value="Eva"' in client.get("/admin/issues").text            # 署名記住了
+    client.post(f"/admin/issues/{a}/status", data={"action": "wontfix", "note": "客戶說不用了"}, headers=h)
+    i = bot.db.issue(a)
+    assert i["status"] == "wontfix" and i["resolution_note"] == "客戶說不用了"
+    assert "處理中 → 不處理" in notes(a)[-1]["text"]
+    client.post(f"/admin/issues/{a}/status", data={"action": "reopen", "author": "小明"}, headers=h)
+    assert notes(a)[-1]["author"] == "小明" and notes(a)[-1]["text"] == "🔄 狀態：不處理 → 待處理"
+    # 勾選多個一次改：每個問題都記備註
+    client.post("/admin/issues/bulk", data={"ids": [a, b], "action": "done", "note": "已電話回覆", "author": "Eva"},
+                headers=h)
+    for iid in (a, b):
+        assert bot.db.issue(iid)["announced_at"] and "→ 已完成" in notes(iid)[-1]["text"]
+        assert "已電話回覆" in notes(iid)[-1]["text"]
+    assert "已電話回覆" in client.get(f"/admin/issues/{a}").text
+
+
 def test_issue_board_bulk_wontfix(env):
     """問題頁勾選多個問題，一次標記不處理（已結案的不受影響）。"""
     bot, line, client = env

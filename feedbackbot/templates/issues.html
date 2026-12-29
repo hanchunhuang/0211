@@ -47,6 +47,11 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
 .draft { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 6px 0 2px 26px; background: var(--bg); }
 .draft .msg { font-size: 14px; }
 .copied { color: var(--good); font-size: 13px; }
+dialog.st { width: min(460px, 94vw); }
+dialog.st label, .bulk label { font-size: 13px; color: var(--text-2); }
+dialog.st textarea { width: 100%; min-height: 80px; }
+dialog.st input[type=text] { width: 100%; }
+.bulk input[type=text] { min-width: 0; flex: 1 1 12em; }
 </style>
 
 <h1>問題</h1>
@@ -94,7 +99,7 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
 </details>
 {% if checked %}<div class="card" style="margin-bottom:10px;border-color:var(--good)">✅ 問題檢查報告已套用：判斷已解決的問題已標記完成（在「待公告」可以產生公告），其他問題下方顯示 🔍 檢查結果。</div>{% endif %}
 <div class="sub" style="margin-bottom:8px">🔄 想知道哪些問題已經被最新程式解掉？到「<a href="/admin/daily">每日更新</a>」看比對結果（在 Mac 執行 <code>david_sync.py</code>）。</div>
-<p class="sub" style="margin:0">流程：<b>待處理</b> →（📋 複製給 Claude 修改）→ <b>✅ 回報處理結果</b> → <b>待公告</b> → 📣 產生公告、發送到群組 → <b>已完成</b>。每個問題右邊的「狀態 ▾」可以隨時改（處理中、已完成不用公告、不處理…，按錯也能改回來）；也可以勾選多個一次改。</p>
+<p class="sub" style="margin:0">流程：<b>待處理</b> →（📋 複製給 Claude 修改）→ <b>✅ 回報處理結果</b> → <b>待公告</b> → 📣 產生公告、發送到群組 → <b>已完成</b>。每個問題右邊的「狀態 ▾」可以隨時改（處理中、已完成不用公告、不處理…，按錯也能改回來），改的時候可以寫備註、署名，會記在問題的協作備註；也可以勾選多個一次改。</p>
 
 {% for d in board.day_list %}
 <div class="day"><h2>{{ d.label }}</h2><span class="sub">{{ d['items'] | length }} 個問題{% if d.need %}・需要處理 {{ d.need }}{% endif %}</span>
@@ -186,12 +191,29 @@ details.box > div { border: 1px solid var(--border); border-radius: 8px; padding
 <form id="bulk" class="bulk" method="post" action="/admin/issues/bulk" hidden>
   <input type="hidden" name="next" value="{{ here }}">
   <b id="nsel">0</b> 個已勾選
+  <input type="text" name="note" placeholder="備註（選填）：為什麼改、誰處理…" aria-label="備註" maxlength="2000">
+  <input type="text" name="author" value="{{ author }}" placeholder="署名" aria-label="署名" maxlength="40" style="flex:0 1 7em">
   <button name="action" value="wontfix" class="danger">🚫 勾選的都不處理</button>
   <button name="action" value="start">🔧 勾選的都處理中</button>
   <button name="action" value="done">✔️ 勾選的都已完成（不用公告）</button>
   <button type="button" onclick="clearSel()">取消勾選</button>
 </form>
 {% endif %}
+
+<dialog class="acc st" id="stdlg" aria-labelledby="sttitle">
+  <form method="post" id="stform">
+    <input type="hidden" name="action"><input type="hidden" name="next">
+    <strong id="sttitle"></strong>
+    <p style="margin:10px 0 2px"><label for="stnote" id="stnotelabel">備註（選填）</label></p>
+    <textarea id="stnote" name="note" maxlength="2000" placeholder="為什麼改、誰處理、卡在哪裡…（會記在協作備註）"></textarea>
+    <p style="margin:8px 0 2px"><label for="stauthor">署名</label></p>
+    <input type="text" id="stauthor" name="author" value="{{ author }}" placeholder="你的名字（會記住）" maxlength="40">
+    <div class="acts" style="margin-top:12px">
+      <button class="primary">確定</button>
+      <button type="button" onclick="stCancel()">取消</button>
+    </div>
+  </form>
+</dialog>
 
 <script>
 function syncSel() {
@@ -223,8 +245,17 @@ function stChange(sel, id, stage) {
   if (v === 'report') { sel.value = ''; toggleBox('r' + id); return; }
   if (v === 'reopen' && (stage === 'fixed' || stage === 'announced')
       && !confirm('改回待處理會清掉「怎麼改的」等處理結果，確定？')) { sel.value = ''; return; }
-  sel.form.submit();
+  var dlg = document.getElementById('stdlg'), f = document.getElementById('stform');
+  f.setAttribute('action', sel.form.getAttribute('action'));
+  f.elements['action'].value = v; f.elements['next'].value = sel.form.elements['next'].value;
+  document.getElementById('sttitle').textContent = '#' + id + ' 改成：' + sel.options[sel.selectedIndex].text.replace(/^\S+\s/, '');
+  document.getElementById('stnotelabel').textContent = v === 'wontfix' ? '不處理的原因（選填，會記在協作備註）' : '備註（選填）';
+  stSel = sel;
+  dlg.showModal(); document.getElementById('stnote').focus();
 }
+var stSel = null;
+function stCancel() { if (stSel) stSel.value = ''; document.getElementById('stdlg').close(); }
+document.getElementById('stdlg').addEventListener('close', function () { if (stSel) stSel.value = ''; });
 function toggleBox(id) { var d = document.getElementById(id); d.open = !d.open; if (d.open) d.querySelector('textarea').focus(); }
 function copyBrief(id, btn) {
   var t = document.getElementById('b' + id).value;
