@@ -113,6 +113,15 @@ dialog.acc::backdrop { background: rgba(0,0,0,.35); }
 </div></header>
 <main>{% block body %}{% endblock %}</main>
 <script>
+{% if nav != 'login' %}
+// 閒置超過登入時間：重新整理，伺服器會轉到登入頁（畫面不會一直停在已經登出的內容）
+(function () {
+  var t, ms = {{ idle_minutes | default(60) }} * 60000 + 5000;
+  function arm() { clearTimeout(t); t = setTimeout(function () { location.reload(); }, ms); }
+  arm();
+  window.addEventListener('pageshow', arm);
+})();
+{% endif %}
 function addAcc(b) { const t = b.closest('form').querySelector('template'); t.parentNode.insertBefore(t.content.cloneNode(true), t); }
 </script>
 </body>

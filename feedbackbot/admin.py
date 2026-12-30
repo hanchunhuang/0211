@@ -35,7 +35,6 @@ TEMPLATES.env.globals.update(KIND_ZH=KIND_ZH, STATUS_ZH=STATUS_ZH)
 PAGE_SIZE = 100
 MESSAGES_PER_CARD = 15
 COOKIE = "__session"
-SESSION_HOURS = 12
 
 
 def _fmt_time(iso: str | None) -> str:
@@ -66,10 +65,11 @@ TEMPLATES.env.filters["fromjson"] = lambda s: json.loads(s) if s else None
 
 
 class LoginRequired(Exception):
-    """未登入：GET 轉到登入頁。"""
+    """未登入：轉到登入頁（expired＝閒置太久自動登出）。"""
 
-    def __init__(self, next_url: str):
+    def __init__(self, next_url: str, expired: bool = False):
         self.next_url = next_url
+        self.expired = expired
 
 
 # ============================================================ 登入 cookie
@@ -80,8 +80,13 @@ def _secret(settings) -> bytes:
     return hashlib.sha256(base.encode()).digest()
 
 
+def _idle_seconds(settings) -> int:
+    return int(getattr(settings, "admin_idle_minutes", 60) or 60) * 60
+
+
 def make_session(settings) -> str:
-    exp = int(time.time()) + SESSION_HOURS * 3600
+    """登入 cookie：到期時間＝現在＋閒置時間；每次使用後台都會往後延（refresh_session）。"""
+    exp = int(time.time()) + _idle_seconds(settings)
     sig = hmac.new(_secret(settings), str(exp).encode(), hashlib.sha256).hexdigest()
     return f"{exp}.{sig}"
 
@@ -94,6 +99,26 @@ def valid_session(settings, value: str | None) -> bool:
         return False
     good = hmac.new(_secret(settings), exp.encode(), hashlib.sha256).hexdigest()
     return hmac.compare_digest(good, sig)
+
+
+def _set_session(resp, request: Request, settings):
+    # cookie 本身留 7 天：真正的登入期限是 cookie 裡簽名的到期時間（閒置時間）。若 cookie 跟著到期，
+    # 瀏覽器會自己刪掉，伺服器就分不出「閒置太久登出」和「從沒登入」（無法提示、POST 會變成 401 錯誤頁）
+    resp.set_cookie(COOKIE, make_session(settings), max_age=7 * 86400, httponly=True,
+                    secure=_is_https(request, settings), samesite="lax", path="/")
+    return resp
+
+
+def refresh_session(request: Request, resp, settings) -> None:
+    """有在使用後台就把登入往後延；閒置超過 admin_idle_minutes 才會登出（middleware 呼叫）。"""
+    path = request.url.path
+    if not path.startswith("/admin") or path in ("/admin/login", "/admin/logout") or resp.status_code in (401, 403):
+        return
+    value = request.cookies.get(COOKIE)
+    if not valid_session(settings, value):
+        return
+    if int(value.split(".", 1)[0]) - time.time() < _idle_seconds(settings) - 60:   # 最多每分鐘更新一次
+        _set_session(resp, request, settings)
 
 
 def _allowed_hosts(request: Request, settings) -> set[str]:
@@ -126,9 +151,14 @@ def build_router(get_bot: Callable) -> APIRouter:
         bot = get_bot()
         if not bot.s.admin_web_password:
             raise HTTPException(503, "後台未啟用：請在設定中填入 ADMIN_WEB_PASSWORD")
-        if not valid_session(bot.s, request.cookies.get(COOKIE)):
+        cookie = request.cookies.get(COOKIE)
+        if not valid_session(bot.s, cookie):
             if request.method == "GET":
-                raise LoginRequired(str(request.url.path) + (f"?{request.url.query}" if request.url.query else ""))
+                raise LoginRequired(str(request.url.path) + (f"?{request.url.query}" if request.url.query else ""),
+                                    expired=bool(cookie))
+            if cookie:      # 閒置太久登出後才按按鈕：回登入頁，登入後回到原本的頁面
+                ref = urlparse(request.headers.get("referer") or "")
+                raise LoginRequired(_safe_next(ref.path + (f"?{ref.query}" if ref.query else "")), expired=True)
             raise HTTPException(401, "請先登入")
         if request.method == "POST":
             _check_same_origin(request, bot.s)
@@ -141,17 +171,20 @@ def build_router(get_bot: Callable) -> APIRouter:
         systems = get_bot().systems
         return TEMPLATES.TemplateResponse(request, template, {
             "nav": template.split(".")[0], "sysname": systems.name, "sys_options": systems.options(),
-            "code_analysis": get_bot().s.code_analysis, **ctx})
+            "code_analysis": get_bot().s.code_analysis, "idle_minutes": get_bot().s.admin_idle_minutes, **ctx})
 
     def back(url: str) -> RedirectResponse:
         return RedirectResponse(url, status_code=303)
 
     # ------------------------------------------------------------ 登入／登出
     @public.get("/login", response_class=HTMLResponse)
-    def login_page(request: Request, next: str = "/admin/daily", error: str = ""):
+    def login_page(request: Request, next: str = "/admin/daily", error: str = "", expired: int = 0):
         if not get_bot().s.admin_web_password:
             raise HTTPException(503, "後台未啟用：請在設定中填入 ADMIN_WEB_PASSWORD")
-        return render(request, "login.html", next=_safe_next(next), error=error)
+        resp = render(request, "login.html", next=_safe_next(next), error=error, expired=expired)
+        if expired:
+            resp.delete_cookie(COOKIE, path="/")
+        return resp
 
     @public.post("/login")
     def login(request: Request, password: str = Form(...), next: str = Form("/admin/daily")):
@@ -163,10 +196,7 @@ def build_router(get_bot: Callable) -> APIRouter:
         if not secrets.compare_digest(password.encode(), pw.encode()):
             time.sleep(1)  # 減緩暴力猜測
             return back(f"/admin/login?error=1&next={quote(_safe_next(next))}")
-        resp = back(_safe_next(next))
-        resp.set_cookie(COOKIE, make_session(bot.s), max_age=SESSION_HOURS * 3600, httponly=True,
-                        secure=_is_https(request, bot.s), samesite="lax", path="/")
-        return resp
+        return _set_session(back(_safe_next(next)), request, bot.s)
 
     @public.post("/logout")
     def logout():
@@ -336,7 +366,7 @@ def build_router(get_bot: Callable) -> APIRouter:
                             keep={int(x) for x in keep.split(",") if x.isdigit()})
         here = str(request.url.path) + (f"?{request.url.query}" if request.url.query else "")
         return render(request, "issues.html", board=board, stage=board["stage"], kind=kind, group=group,
-                      system=system, scope=scope, days=board["days"], groups=bot.db.groups(), label=bot.db.group_label, here=here,
+                      system=system, scope=scope, days=board["days"], groups=board["groups"], label=board["label"], here=here,
                       STAGES=STAGES, RESULTS=fixreport.RESULTS, checked=checked,
                       author=unquote(request.cookies.get("fbot_author", "")))
 
@@ -885,7 +915,8 @@ def _safe_next(url: str) -> str:
 
 
 async def login_redirect_handler(request: Request, exc: LoginRequired):
-    return RedirectResponse(f"/admin/login?next={quote(exc.next_url)}", status_code=303)
+    return RedirectResponse(f"/admin/login?next={quote(exc.next_url)}" + ("&expired=1" if exc.expired else ""),
+                            status_code=303)
 
 
 # ====================================================================== 統計（在記憶體中計算；回饋與問題數量不大）
@@ -906,6 +937,49 @@ class Snapshot:
 
     def issue_groups(self, iid: int) -> list[str]:
         return sorted(self._issue_groups.get(iid, set()))
+
+    def issue_feedback(self, iid: int) -> list[dict]:
+        if not hasattr(self, "_fb_by_issue"):
+            self._fb_by_issue: dict[int, list[dict]] = {}
+            for f in self.feedback:
+                if f.get("issue_id"):
+                    self._fb_by_issue.setdefault(f["issue_id"], []).append(f)
+        return self._fb_by_issue.get(iid, [])
+
+
+class ReadCache:
+    """唯讀頁面用的資料庫外殼：群組、問題、回饋從 Snapshot（一次載入）取，其他照常查資料庫。
+    問題頁原本每個問題各查一次回饋與群組（80 個問題約 600 次查詢，正式環境要 4～5 秒）。"""
+
+    def __init__(self, db, data: Snapshot):
+        self._db, self._data = db, data
+        self._groups = {g["id"]: g for g in data.groups}
+        self._issues = {i["id"]: i for i in data.issues}
+        self._fb: dict[int, list[dict]] = {}
+        for f in sorted(data.feedback, key=lambda f: f["id"]):
+            if f.get("issue_id"):
+                self._fb.setdefault(f["issue_id"], []).append(f)
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+    def group(self, group_id: str) -> dict | None:
+        return self._groups.get(group_id)
+
+    def group_label(self, group_id: str) -> str:
+        g = self._groups.get(group_id) if group_id else None
+        if not g:
+            return (group_id or "")[-6:]
+        return g.get("company") or g.get("name") or group_id[-6:]
+
+    def issue(self, issue_id) -> dict | None:
+        return self._issues.get(int(issue_id)) if issue_id else None
+
+    def issue_feedback(self, issue_id: int) -> list[dict]:
+        return self._fb.get(int(issue_id), [])
+
+    def issue_groups(self, issue_id: int) -> list[str]:
+        return self._data.issue_groups(int(issue_id))
 
 
 def group_stats(data: Snapshot, db, now: datetime) -> list[dict]:
@@ -1006,7 +1080,7 @@ def issue_list(data: Snapshot, db, status: str, kind: str, scope: str, group: st
             continue
         if scope == "common" and len(gids) < 2 or scope == "single" and len(gids) >= 2:
             continue
-        fb = [f for f in data.feedback if f.get("issue_id") == i["id"]]
+        fb = data.issue_feedback(i["id"])
         rows.append(dict(i, n_feedback=len(fb), n_groups=len(gids), groups=[db.group_label(g) for g in gids],
                          last_at=max(((f.get("asked_at") or f["digest_date"]) for f in fb), default="")))
     for r in rows:
@@ -1170,6 +1244,7 @@ def issue_board(db, systems, now: datetime, stage: str, kind: str, group: str, s
     days = days if days in ("7", "30", "all") else "30"
     since = "" if days == "all" else (now - timedelta(days=int(days) - 1)).strftime("%Y-%m-%d")
     data = Snapshot(db)
+    db = ReadCache(db, data)        # 每個問題的群組、回饋都從一次載入的資料取，不再逐筆查資料庫
     anns_by_issue: dict[int, list[dict]] = {}
     for a in db.announcements():
         for iid in json.loads(a["issue_ids"]):
@@ -1227,7 +1302,8 @@ def issue_board(db, systems, now: datetime, stage: str, kind: str, group: str, s
             label = d or "未知日期"
         day_list.append({"date": d, "label": label, "items": items,
                          "need": sum(1 for x in items if x["stage"] in ("todo", "doing", "fixed"))})
-    return {"stage": stage, "days": days, "counts": counts, "day_list": day_list, "total": len(out)}
+    return {"stage": stage, "days": days, "counts": counts, "day_list": day_list, "total": len(out),
+            "groups": data.groups, "label": db.group_label}
 
 
 # ====================================================================== 每日更新

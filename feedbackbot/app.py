@@ -22,7 +22,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 
 from . import commands, fixreport, pipeline
-from .admin import LoginRequired, build_router, login_redirect_handler
+from .admin import LoginRequired, build_router, login_redirect_handler, refresh_session
 from .config import Settings
 from .db import DB
 from .line_api import LineClient, verify_signature
@@ -380,6 +380,8 @@ def create_app(bot: Bot | None = None, start_scheduler: bool = True) -> FastAPI:
         if b is not None and not b.self_url and request.url.hostname and request.url.hostname.endswith(".run.app"):
             b.self_url = f"https://{request.url.hostname}"  # 記下自己的 Cloud Run 網址
         resp = await call_next(request)
+        if b is not None:
+            refresh_session(request, resp, b.s)     # 有在用後台就延長登入，閒置太久才登出
         if request.url.path.startswith(("/admin", "/tasks", "/sync")):
             # 不讓 Firebase Hosting／瀏覽器快取後台頁面
             resp.headers["Cache-Control"] = "private, no-store"

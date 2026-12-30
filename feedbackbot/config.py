@@ -70,6 +70,8 @@ class Settings:
     # 對外網址（例如 https://feedback.hokiya.com），用於後台登入 cookie 與表單來源檢查
     public_base_url: str = field(default_factory=lambda: os.getenv("PUBLIC_BASE_URL", "").rstrip("/"))
     session_secret: str = field(default_factory=lambda: os.getenv("SESSION_SECRET", ""))
+    # 後台閒置多久（分鐘）沒有任何動作就自動登出
+    admin_idle_minutes: int = field(default_factory=lambda: max(5, int(os.getenv("ADMIN_IDLE_MINUTES", "60") or 60)))
     # 選填：這個服務自己的 Cloud Run 網址（不填會自動偵測）
     self_url: str = field(default_factory=lambda: os.getenv("SELF_URL", "").rstrip("/"))
     # ---- 排程 ----

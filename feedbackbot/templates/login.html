@@ -3,6 +3,7 @@
 {% block body %}
 <div class="card" style="max-width:360px;margin:48px auto">
   <h1>登入後台</h1>
+  {% if expired %}<p class="sub">超過 {{ idle_minutes }} 分鐘沒有動作，已自動登出，請重新登入。</p>{% endif %}
   {% if error %}<p style="color:var(--bad)">密碼錯誤，請再試一次。</p>{% endif %}
   <form method="post" action="/admin/login">
     <input type="hidden" name="next" value="{{ next }}">

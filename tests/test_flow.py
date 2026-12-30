@@ -1183,6 +1183,60 @@ def test_issue_board_changed_issue_stays_visible(env):
     assert _keep_next(f"/admin/issues?stage=todo&keep={a}", [b]) == f"/admin/issues?stage=todo&keep={a},{b}"
 
 
+def test_issue_board_query_count(env):
+    """問題頁一次載入群組、回饋、問題，不再每個問題各查一次資料庫（正式環境一次查詢就是一趟網路）。"""
+    bot, line, client = env
+    post(client, text_ev(GA, "U1", "訂單匯出沒有出貨日期"), text_ev(GA, "U3", "可以加庫存提醒嗎"))
+    pipeline.digest(bot.db, bot.llm, bot.s, datetime(2026, 11, 21, 23, 30, tzinfo=TZ))
+    now = datetime(2026, 11, 22, 10, 0, tzinfo=TZ)
+    a = issue_by_title(bot, "匯出缺出貨日期")["id"]
+    pipeline.resolve_issue(bot.db, a, "已修好", "", now)
+    from feedbackbot.admin import issue_board
+    calls = []
+    store = bot.db.s
+    for m in ("get", "find"):
+        orig = getattr(store, m)
+        setattr(store, m, lambda *x, _o=orig, _m=m, **k: (calls.append(_m), _o(*x, **k))[1])
+    try:
+        board = issue_board(bot.db, bot.systems, now, "all", "", "", "", "all")
+    finally:
+        for m in ("get", "find"):
+            delattr(store, m)
+    assert board["counts"]["all"] >= 2 and len(calls) <= 5, calls
+    items = [x for d in board["day_list"] for x in d["items"]]
+    assert all(x["groups"] for x in items) and any(x["brief"] for x in items)
+
+
+def test_admin_idle_logout(env, monkeypatch):
+    """後台閒置超過 ADMIN_IDLE_MINUTES 自動登出（登入頁說明原因）；有在使用就一直延長。"""
+    bot, line, client = env
+    from feedbackbot import admin
+    bot.s.admin_web_password = "pw"
+    bot.s.admin_idle_minutes = 60
+    h = {"origin": "http://testserver"}
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(admin.time, "time", lambda: clock[0])
+    monkeypatch.setattr(admin.time, "sleep", lambda s: None)
+    client.post("/admin/login", data={"password": "pw"}, headers=h)
+    page = client.get("/admin/issues", follow_redirects=False)
+    assert page.status_code == 200 and "60 * 60000" in page.text            # 頁面閒置計時
+    clock[0] += 50 * 60                                                     # 50 分鐘後還在用 → 延長
+    assert client.get("/admin/issues", follow_redirects=False).status_code == 200
+    clock[0] += 50 * 60                                                     # 距離上次動作 50 分鐘：仍登入
+    assert client.get("/admin/issues", follow_redirects=False).status_code == 200
+    clock[0] += 61 * 60                                                     # 閒置 61 分鐘 → 登出
+    r = client.get("/admin/issues?stage=todo", follow_redirects=False)
+    assert r.status_code == 303 and "expired=1" in r.headers["location"] and "stage%3Dtodo" in r.headers["location"]
+    assert "已自動登出" in client.get(r.headers["location"]).text
+    assert client.get("/admin/issues", follow_redirects=False).status_code == 303   # cookie 已清掉
+    # 登出後才按按鈕（POST）：回登入頁，登入後回到原本的頁面
+    client.post("/admin/login", data={"password": "pw"}, headers=h)
+    clock[0] += 61 * 60
+    r = client.post("/admin/issues/1/status", data={"action": "start"},
+                    headers={**h, "referer": "http://testserver/admin/issues?stage=need"}, follow_redirects=False)
+    assert r.status_code == 303 and "next=/admin/issues%3Fstage%3Dneed" in r.headers["location"]
+
+
 def test_open_issue_lines_keep_full_text(env):
     """下載給 Claude 的未解決問題：描述不在 120 字截斷、和摘要重複的客戶原話不再列。"""
     bot, line, client = env

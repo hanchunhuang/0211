@@ -175,8 +175,10 @@ FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 ANTHROPIC_API_KEY=dummy python -m pytest 
 
 ## 一定要注意（踩過的坑）
 
+- 後台頁面不要在迴圈裡逐筆查資料庫（每次查詢都是一趟網路）：先用 `admin.Snapshot` 一次載入，需要傳 `db` 給 pipeline 函式時包成 `admin.ReadCache`（問題頁原本 80 個問題約 600 次查詢、要 4～5 秒，改後 4 次）。
 - **Cloud Run 會攔截結尾是 `z` 的網址**（例如 `/healthz`），健康檢查用 `/health`。
 - **Firebase Hosting 只轉送名為 `__session` 的 cookie**，後台登入 cookie 必須用這個名字；表單來源檢查要接受 `X-Forwarded-Host`。
+- 後台閒置 `ADMIN_IDLE_MINUTES`（預設 60）分鐘自動登出：登入期限簽在 cookie 值裡，每次使用由 middleware `refresh_session` 往後延；cookie 本身留 7 天，否則瀏覽器先刪掉 cookie，就分不出「閒置登出」與「沒登入」（登入頁顯示已自動登出、POST 轉登入頁再回原頁）。頁面也會在閒置時間到時自動重新整理到登入頁。
 - Firebase Hosting 轉送有 60 秒上限：長時間工作（整理、公告）由 Cloud Scheduler 直接打 Cloud Run 的 `/tasks/*`；
   管理者在 LINE 下的長指令會改呼叫自己的 `/tasks/*`（`_run_long`），不要只開背景執行緒（Cloud Run 閒置會被關掉）。
 - Firestore 有複合索引需求（`firebase/firestore-indexes.sh`）；新增「等值＋範圍」或「等值＋排序」的查詢要補索引。模擬器不檢查索引。
