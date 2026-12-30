@@ -25,19 +25,20 @@
 </style>
 <h1>每日更新</h1>
 <details class="card howto" style="margin-bottom:12px;padding:10px 14px" open>
-  <summary><b>怎麼更新？</b> <span class="sub">每天只要在 Mac 終端機執行一個指令</span></summary>
-  <ol style="margin:8px 0 0;padding-left:20px">
-    <li><b>每天只要做一件事</b>：在 Mac 終端機執行<br><code>python3 ~/feedback-bot/tools/david_sync.py</code><br>
-      它會自動把 <code>~/workspace/</code> 裡每套系統更新到 Bitbucket 最新版、用 Claude Code 比對問題，<b>結果直接上傳到這裡，不用再手動上傳</b>。</li>
-    <li>執行完如果有解決的問題，終端機會列出每題的連結；到「<a href="/admin/issues?stage=fixed">問題 → 待公告</a>」確認後發公告給群組，新功能可在「<a href="/admin/announcements">公告</a>」一起公告。</li>
+  <summary><b>怎麼更新？</b> <span class="sub">每天（或隔幾天）在 Mac 執行一個指令</span></summary>
+  <p class="sub" style="margin:8px 0 4px">自動進行、不用管：隨時收集群組訊息・每晚 23:30 整理成問題・每早 09:00 產生公告草稿（核准才發）。</p>
+  <ol style="margin:4px 0 0;padding-left:20px">
+    <li><b>在 Mac 終端機執行</b><br><code>python3 ~/feedback-bot/tools/david_sync.py</code><br>
+      更新各系統到 Bitbucket 最新版 → 找出團隊的新功能 → 檢查未解決的問題哪些已修好 → 結果自動上傳到這裡。隔幾天才跑也會補上那幾天。</li>
+    <li><b>看結果</b>：這一頁每天左邊是「解決的問題」、右邊是「新功能」；解決的問題在「<a href="/admin/issues?stage=fixed">問題 → 待公告</a>」。</li>
+    <li><b>發公告</b>：到「<a href="/admin/announcements">公告</a>」勾選已解決的問題與新功能，組成一則公告、選群組發送。</li>
   </ol>
-  <details style="margin-top:8px"><summary class="sub">工具做了哪些事？</summary>
+  <details style="margin-top:8px"><summary class="sub">偶爾會用到</summary>
     <ul style="margin:6px 0 0;padding-left:20px">
-      <li>抓下 Bitbucket 所有分支；資料夾停在已合併的分支（例如修完問題沒切回來）會自動切回 master；正在開發、還沒合併的分支不會動，但比對一律用 Bitbucket 最新的 master；本機還沒有的系統會自動下載。</li>
-      <li>逐一看新的 commit：對應到收集的問題 → 標記已解決（直接進入待公告）或部分解決；不是收集的問題 → 列為新功能。
-        每項都記下修改人、修改日期，以及 <b>⬆️ 更新到 Bitbucket</b> 的時間（進入 master 的時間；經由合併的算合併時間）。</li>
-      <li>只想檢查、不改任何東西：<code>python3 ~/feedback-bot/tools/david_sync.py --check</code></li>
-      <li>「<a href="/admin/fixes/new">上傳報告</a>」頁是給協作夥伴（見下方）或工具上傳失敗時備用的，平常用不到。</li>
+      <li>只看狀態、不改任何東西：<code>python3 ~/feedback-bot/tools/david_sync.py --check</code></li>
+      <li>覺得有新功能漏掉，補看最近 30 天：<code>python3 ~/feedback-bot/tools/david_sync.py --days 30</code></li>
+      <li>想立刻整理今天的訊息、不等 23:30：LINE 私訊 David <code>/today</code></li>
+      <li>「<a href="/admin/fixes/new">上傳報告</a>」頁給協作夥伴（見下方）或工具上傳失敗時備用。</li>
     </ul>
   </details>
 </details>

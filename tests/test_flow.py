@@ -1888,8 +1888,7 @@ def test_daily_report_pushed_at_and_classify_rules(env):
     client.post("/admin/login", data={"password": "pw"}, headers=origin)
     page = client.get("/admin/daily?month=2026-12").text
     assert "⬆️ 更新到 Bitbucket：2026-12-10 15:00" in page and "⬆️ 更新到 Bitbucket：2026-12-10 11:30" in page
-    assert "自動切回 master" in page
-    assert "不用再手動上傳" in page and "每天只要做一件事" in page
+    assert "david_sync.py --days 30" in page and "結果自動上傳到這裡" in page and "切回 master" in page
     assert "⬆️ 更新到 Bitbucket：2026-12-10 15:00" in client.get(f"/admin/issues/{export['id']}").text
     assert "⬆️ 2026-12-10 11:30" in client.get("/admin/announcements").text
     pipeline.reopen_issue(bot.db, export["id"], bot.now())
