@@ -15,7 +15,7 @@ import json
 import secrets
 import time
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import date as date_cls, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlparse
@@ -568,6 +568,54 @@ def build_router(get_bot: Callable) -> APIRouter:
         _spawn(job)
         return back(f"/admin/systems/{sid}")
 
+    # ------------------------------------------------------------ 行事曆（拜訪、已排事情）
+    @r.get("/calendar", response_class=HTMLResponse)
+    def calendar_page(request: Request, month: str = ""):
+        bot = get_bot()
+        cal = calendar_month(bot.db, bot.now(), month)
+        return render(request, "calendar.html", cal=cal, EVENT_KINDS=EVENT_KINDS,
+                      author=unquote(request.cookies.get("fbot_author", "")))
+
+    def _event_fields(kind: str, date: str, start: str, end: str, title: str, note: str, author: str) -> dict:
+        if kind not in EVENT_KINDS:
+            raise HTTPException(400, "請選擇事項類型")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date or ""):
+            raise HTTPException(400, "請填日期")
+        for t in (start, end):
+            if t and not re.fullmatch(r"\d{2}:\d{2}", t):
+                raise HTTPException(400, "時間格式不對")
+        if start and end and end < start:
+            raise HTTPException(400, "結束時間比開始時間早")
+        if not title.strip():
+            raise HTTPException(400, "請填事項")
+        return {"kind": kind, "date": date, "start": start or "", "end": end or "", "title": title.strip()[:100],
+                "note": note.strip()[:1000], "author": author.strip()[:40] or "（未署名）"}
+
+    @r.post("/calendar/events")
+    def event_add(request: Request, kind: str = Form(...), date: str = Form(...), start: str = Form(""),
+                  end: str = Form(""), title: str = Form(...), note: str = Form(""), author: str = Form("")):
+        bot = get_bot()
+        bot.db.add_event(_event_fields(kind, date, start, end, title, note, author), bot.now())
+        return remember_author(back(f"/admin/calendar?month={date[:7]}#d{date}"), request, author)
+
+    @r.post("/calendar/events/{eid}")
+    def event_edit(request: Request, eid: int, kind: str = Form(...), date: str = Form(...), start: str = Form(""),
+                   end: str = Form(""), title: str = Form(...), note: str = Form(""), author: str = Form("")):
+        bot = get_bot()
+        if not bot.db.event(eid):
+            raise HTTPException(404)
+        bot.db.update_event(eid, _event_fields(kind, date, start, end, title, note, author), bot.now())
+        return remember_author(back(f"/admin/calendar?month={date[:7]}#d{date}"), request, author)
+
+    @r.post("/calendar/events/{eid}/delete")
+    def event_delete(eid: int):
+        bot = get_bot()
+        e = bot.db.event(eid)
+        if not e:
+            raise HTTPException(404)
+        bot.db.delete_event(eid)
+        return back(f"/admin/calendar?month={e['date'][:7]}")
+
     # ------------------------------------------------------------ 單位報表（每天／每月）
     @r.get("/daily", response_class=HTMLResponse)
     def daily(request: Request, month: str = "", system: str = ""):
@@ -945,6 +993,41 @@ class Snapshot:
                 if f.get("issue_id"):
                     self._fb_by_issue.setdefault(f["issue_id"], []).append(f)
         return self._fb_by_issue.get(iid, [])
+
+
+EVENT_KINDS = {"visit": "🚗 拜訪", "scheduled": "📌 已排事情"}
+
+
+def calendar_month(db, now: datetime, month: str) -> dict:
+    """行事曆月檢視：從星期一開始的週格子，每格是一天與當天的行程；另附當月清單。"""
+    month = month if re.fullmatch(r"\d{4}-\d{2}", month or "") else now.strftime("%Y-%m")
+    y, m = int(month[:4]), int(month[5:])
+    if not 1 <= m <= 12:
+        y, m, month = now.year, now.month, now.strftime("%Y-%m")
+    first = date_cls(y, m, 1)
+    nxt = date_cls(y + (m == 12), m % 12 + 1, 1)
+    start = first - timedelta(days=first.weekday())
+    end = nxt + timedelta(days=(7 - nxt.weekday()) % 7)
+    events = db.events(start.isoformat(), end.isoformat())
+    by_day: dict[str, list[dict]] = {}
+    for e in events:
+        by_day.setdefault(e["date"], []).append(e)
+    today = now.strftime("%Y-%m-%d")
+    weeks, d = [], start
+    while d < end:
+        week = []
+        for _ in range(7):
+            ds = d.isoformat()
+            week.append({"date": ds, "day": d.day, "in_month": d.month == m, "today": ds == today,
+                         "events": by_day.get(ds, [])})
+            d += timedelta(days=1)
+        weeks.append(week)
+    prev = (first - timedelta(days=1)).strftime("%Y-%m")
+    items = [dict(e, wd=_WEEKDAY[date_cls.fromisoformat(e["date"]).weekday()])
+             for e in events if e["date"][:7] == month]
+    return {"month": month, "label": f"{y} 年 {m} 月", "prev": prev, "next": nxt.strftime("%Y-%m"),
+            "this": now.strftime("%Y-%m"), "today": today, "weeks": weeks, "items": items,
+            "upcoming": sum(1 for e in items if e["date"] >= today and e["kind"] == "visit")}
 
 
 class ReadCache:

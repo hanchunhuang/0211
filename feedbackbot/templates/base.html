@@ -101,6 +101,7 @@ dialog.acc::backdrop { background: rgba(0,0,0,.35); }
 <header><div class="bar">
   <div class="brand">系統回饋後台</div>
   <nav>
+    <a href="/admin/calendar" class="{{ 'on' if nav == 'calendar' }}">行事曆</a>
     <a href="/admin/daily" class="{{ 'on' if nav in ('daily', 'fix_new') }}">每日更新</a>
     <a href="/admin/issues" class="{{ 'on' if nav in ('issues','issue') }}">問題</a>
     <a href="/admin/unit-report" class="{{ 'on' if nav == 'unit_report' }}">問題單位報表</a>

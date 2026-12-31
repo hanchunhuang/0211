@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}行事曆｜回饋後台{% endblock %}
+{% block body %}
+<style>
+.calbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.calbar h2 { margin: 0 6px; font-size: 18px; }
+.calbar a.nb { display: inline-block; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  border-radius: 6px; padding: 3px 12px; font-size: 15px; }
+.calbar a.nb:hover { text-decoration: none; background: var(--bg); }
+#evdel { color: var(--bad); border-color: var(--bad); }
+.legend { display: flex; gap: 10px; flex-wrap: wrap; margin-left: auto; }
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 10px;
+  overflow: hidden; background: var(--surface); }
+.cal .wd { padding: 6px 8px; font-size: 12.5px; color: var(--text-2); background: var(--bg); border-bottom: 1px solid var(--border); }
+.cal .cell { min-height: 96px; padding: 4px 6px 6px; border-right: 1px solid var(--grid); border-bottom: 1px solid var(--grid);
+  display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cal .cell:nth-child(7n) { border-right: 0; }
+.cal .cell.out { background: var(--bg); }
+.cal .cell.out .dn { color: var(--text-3); }
+.cal .dn { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+.cal .today .dn b { background: var(--accent); color: #fff; border-radius: 999px; padding: 0 7px; }
+.cal .add { border: 0; background: none; color: var(--text-3); cursor: pointer; padding: 0 4px; font-size: 15px; visibility: hidden; }
+.cal .cell:hover .add, .cal .add:focus { visibility: visible; }
+.ev { display: block; width: 100%; text-align: left; border: 0; border-radius: 5px; padding: 2px 6px; font: inherit; font-size: 12.5px;
+  cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev.visit, .chip.visit { background: var(--accent-soft); color: var(--accent); }
+.ev.scheduled, .chip.scheduled { background: var(--warn-soft); color: var(--warn); }
+.chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+.elist .row { display: flex; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--grid); align-items: flex-start; }
+.elist .row:last-child { border-bottom: 0; }
+.elist .when { min-width: 7.5em; font-size: 13px; color: var(--text-2); }
+.elist .when b { color: var(--text); font-size: 14px; }
+.elist .what { flex: 1; min-width: 0; }
+.elist .note { white-space: pre-wrap; font-size: 13px; color: var(--text-2); margin-top: 2px; }
+.elist .past { opacity: .6; }
+dialog.ev-dlg { width: min(460px, 94vw); }
+dialog.ev-dlg label { display: block; font-size: 13px; color: var(--text-2); margin: 8px 0 2px; }
+dialog.ev-dlg input[type=text], dialog.ev-dlg input[type=date], dialog.ev-dlg textarea, dialog.ev-dlg select { width: 100%; box-sizing: border-box; }
+dialog.ev-dlg textarea { min-height: 70px; }
+.kinds { display: flex; gap: 14px; flex-wrap: wrap; }
+.kinds label { display: inline-flex; gap: 4px; align-items: center; margin: 0; color: var(--text); font-size: 14px; }
+.times { display: flex; gap: 8px; align-items: center; }
+.times input { flex: 1; min-width: 0; }
+@media (max-width: 700px) {
+  .cal-wrap { display: none; }   /* 手機：只看下面的清單 */
+  .legend { margin-left: 0; }
+  .elist .row { flex-direction: column; gap: 2px; }
+}
+</style>
+
+<h1>行事曆</h1>
+<p class="sub" style="margin-top:-4px">團隊的拜訪與已排行程，想一起去拜訪的可以在這裡看時間。點行程可以修改。</p>
+
+<div class="calbar">
+  <a class="nb" href="?month={{ cal.prev }}" aria-label="上個月">‹</a>
+  <h2>{{ cal.label }}</h2>
+  <a class="nb" href="?month={{ cal.next }}" aria-label="下個月">›</a>
+  {% if cal.month != cal.this %}<a class="nb" href="?month={{ cal.this }}">本月</a>{% endif %}
+  <button type="button" class="primary" onclick="evNew('{{ cal.today if cal.month == cal.this else cal.month ~ '-01' }}')">➕ 新增行程</button>
+  <span class="legend">{% for k, v in EVENT_KINDS.items() %}<span class="chip {{ k }}">{{ v }}</span>{% endfor %}</span>
+</div>
+
+<div class="cal-wrap">
+<div class="cal" role="grid" aria-label="{{ cal.label }}">
+  {% for w in '一二三四五六日' %}<div class="wd" role="columnheader">{{ w }}</div>{% endfor %}
+  {% for week in cal.weeks %}{% for d in week %}
+  <div class="cell{{ ' out' if not d.in_month }}{{ ' today' if d.today }}" id="d{{ d.date }}" role="gridcell">
+    <div class="dn"><b>{{ d.day }}</b><button type="button" class="add" onclick="evNew('{{ d.date }}')" aria-label="在 {{ d.date }} 新增行程">＋</button></div>
+    {% for e in d.events %}
+    <button type="button" class="ev {{ e.kind }}" onclick="evEdit(this)" title="{{ EVENT_KINDS[e.kind] }} {{ e.start }}{{ '–' ~ e.end if e.end }} {{ e.title }}（{{ e.author }}）"
+      data-id="{{ e.id }}" data-kind="{{ e.kind }}" data-date="{{ e.date }}" data-start="{{ e.start }}" data-end="{{ e.end }}"
+      data-title="{{ e.title }}" data-note="{{ e.note }}" data-author="{{ e.author }}">{% if e.start %}{{ e.start }} {% endif %}{{ e.title }}</button>
+    {% endfor %}
+  </div>
+  {% endfor %}{% endfor %}
+</div>
+</div>
+
+<h2 style="font-size:16px;margin:18px 0 8px">本月行程 <span class="sub">{{ cal['items'] | length }} 筆{% if cal.upcoming %}・接下來的拜訪 {{ cal.upcoming }} 筆{% endif %}</span></h2>
+<div class="card elist" style="padding:0">
+  {% for e in cal['items'] %}
+  <div class="row{{ ' past' if e.date < cal.today }}" id="e{{ e.id }}">
+    <div class="when"><b>{{ e.date[5:].replace('-', '/') }}（{{ e.wd }}）</b><br>{% if e.start %}{{ e.start }}{% if e.end %}–{{ e.end }}{% endif %}{% else %}未定時間{% endif %}</div>
+    <div class="what">
+      <span class="chip {{ e.kind }}">{{ EVENT_KINDS[e.kind] }}</span> <b>{{ e.title }}</b>
+      {% if e.note %}<div class="note">{{ e.note | linkify }}</div>{% endif %}
+      <div class="sub" style="margin-top:2px">👤 {{ e.author }}</div>
+    </div>
+    <button type="button" onclick="evEdit(this)" data-id="{{ e.id }}" data-kind="{{ e.kind }}" data-date="{{ e.date }}" data-start="{{ e.start }}"
+      data-end="{{ e.end }}" data-title="{{ e.title }}" data-note="{{ e.note }}" data-author="{{ e.author }}">✏️ 修改</button>
+  </div>
+  {% else %}
+  <div class="empty" style="padding:16px">這個月還沒有行程。按「➕ 新增行程」加入拜訪或已排的事情。</div>
+  {% endfor %}
+</div>
+
+<dialog class="acc ev-dlg" id="evdlg" aria-labelledby="evtitle">
+  <form method="post" id="evform" action="/admin/calendar/events">
+    <strong id="evtitle">新增行程</strong>
+    <label>事項類型</label>
+    <div class="kinds">{% for k, v in EVENT_KINDS.items() %}<label><input type="radio" name="kind" value="{{ k }}" {{ 'checked' if loop.first }}> {{ v }}</label>{% endfor %}</div>
+    <label for="evdate">日期</label>
+    <input type="date" id="evdate" name="date" required>
+    <label for="evstart">時間（選填）</label>
+    <div class="times"><input type="time" id="evstart" name="start" aria-label="開始時間"> – <input type="time" id="evend" name="end" aria-label="結束時間"></div>
+    <label for="evname">事項</label>
+    <input type="text" id="evname" name="title" required maxlength="100" placeholder="例如：拜訪椰子園日照中心">
+    <label for="evnote">備註（選填）</label>
+    <textarea id="evnote" name="note" maxlength="1000" placeholder="地址、要談的事、誰要一起去…"></textarea>
+    <label for="evauthor">填寫人</label>
+    <input type="text" id="evauthor" name="author" value="{{ author }}" maxlength="40" placeholder="你的名字（會記住）">
+    <div class="acts" style="margin-top:12px">
+      <button class="primary">儲存</button>
+      <button type="button" onclick="document.getElementById('evdlg').close()">取消</button>
+      <button type="submit" id="evdel" formaction="" formnovalidate hidden style="margin-left:auto">刪除</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+var evDlg = document.getElementById('evdlg'), evForm = document.getElementById('evform');
+var evAuthor = {{ author | tojson }};
+function evFill(d) {
+  evForm.querySelectorAll('input[name=kind]').forEach(function (r) { r.checked = r.value === (d.kind || 'visit'); });
+  evForm.elements['date'].value = d.date || '';
+  evForm.elements['start'].value = d.start || '';
+  evForm.elements['end'].value = d.end || '';
+  evForm.elements['title'].value = d.title || '';
+  evForm.elements['note'].value = d.note || '';
+  evForm.elements['author'].value = d.author || evAuthor;
+}
+function evNew(date) {
+  evForm.setAttribute('action', '/admin/calendar/events');
+  document.getElementById('evtitle').textContent = '新增行程';
+  document.getElementById('evdel').hidden = true;
+  evFill({date: date});
+  evDlg.showModal(); evForm.elements['title'].focus();
+}
+function evEdit(b) {
+  var d = b.dataset;
+  evForm.setAttribute('action', '/admin/calendar/events/' + d.id);
+  document.getElementById('evtitle').textContent = '修改行程';
+  var del = document.getElementById('evdel');
+  del.hidden = false; del.setAttribute('formaction', '/admin/calendar/events/' + d.id + '/delete');
+  evFill(d);
+  evDlg.showModal();
+}
+evForm.addEventListener('submit', function (e) {
+  if (e.submitter && e.submitter.id === 'evdel' && !confirm('刪除這個行程？刪除後無法復原。')) e.preventDefault();
+});
+</script>
+{% endblock %}

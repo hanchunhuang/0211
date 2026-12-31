@@ -1237,6 +1237,47 @@ def test_admin_idle_logout(env, monkeypatch):
     assert r.status_code == 303 and "next=/admin/issues%3Fstage%3Dneed" in r.headers["location"]
 
 
+def test_calendar_events(env):
+    """行事曆：新增拜訪／已排事情（時間、事項、備註、填寫人），顯示在月曆與當月清單；可修改、刪除。登入後首頁仍是每日更新。"""
+    bot, line, client = env
+    bot.now = lambda: datetime(2026, 12, 31, 10, 0, tzinfo=TZ)
+    bot.s.admin_web_password = "pw"
+    h = {"origin": "http://testserver"}
+    r = client.post("/admin/login", data={"password": "pw"}, headers=h, follow_redirects=False)
+    assert r.headers["location"] == "/admin/daily"                      # 首頁不變
+    page = client.get("/admin/calendar").text
+    assert "2026 年 12 月" in page and 'href="/admin/calendar"' in page and "這個月還沒有行程" in page
+    r = client.post("/admin/calendar/events", data={"kind": "visit", "date": "2027-01-05", "start": "14:00", "end": "16:00",
+                    "title": "拜訪椰子園日照中心", "note": "<b>一起去的人請留言</b>", "author": "Eva"}, headers=h,
+                    follow_redirects=False)
+    assert r.headers["location"] == "/admin/calendar?month=2027-01#d2027-01-05"
+    client.post("/admin/calendar/events", data={"kind": "scheduled", "date": "2027-01-05", "title": "系統教育訓練"}, headers=h)
+    page = client.get("/admin/calendar?month=2027-01").text
+    assert "2027 年 1 月" in page and "14:00 拜訪椰子園日照中心" in page and "系統教育訓練" in page
+    assert "&lt;b&gt;一起去的人請留言" in page and "<b>一起去的人請留言" not in page   # 備註跳脫
+    assert 'value="Eva"' in page and "接下來的拜訪 1 筆" in page
+    evs = bot.db.events("2027-01-01", "2027-02-01")
+    assert [e["title"] for e in evs] == ["系統教育訓練", "拜訪椰子園日照中心"]           # 沒填時間的排前面
+    assert evs[1]["author"] == "Eva" and evs[0]["author"] == "（未署名）"
+    visit = evs[1]["id"]
+    # 前一個月的格子也看得到 1/1～1/3（12 月月曆最後一週）
+    assert client.post("/admin/calendar/events", data={"kind": "visit", "date": "2027-01-02", "title": "跨月拜訪"},
+                       headers=h).status_code == 200
+    assert "跨月拜訪" in client.get("/admin/calendar?month=2026-12").text
+    client.post(f"/admin/calendar/events/{visit}", data={"kind": "visit", "date": "2027-01-06", "start": "09:30",
+                "title": "拜訪椰子園", "note": "", "author": "小明"}, headers=h)
+    e = bot.db.event(visit)
+    assert e["date"] == "2027-01-06" and e["start"] == "09:30" and e["end"] == "" and e["author"] == "小明"
+    bad = client.post("/admin/calendar/events", data={"kind": "visit", "date": "2027-01-06", "start": "10:00", "end": "09:00",
+                      "title": "x"}, headers=h)
+    assert bad.status_code == 400
+    assert client.post("/admin/calendar/events", data={"kind": "trip", "date": "2027-01-06", "title": "x"},
+                       headers=h).status_code == 400
+    client.post(f"/admin/calendar/events/{visit}/delete", headers=h)
+    assert bot.db.event(visit) is None
+    assert client.post("/admin/calendar/events", data={"kind": "visit", "date": "2027-01-06", "title": "x"}).status_code == 403
+
+
 def test_open_issue_lines_keep_full_text(env):
     """下載給 Claude 的未解決問題：描述不在 120 字截斷、和摘要重複的客戶原話不再列。"""
     bot, line, client = env

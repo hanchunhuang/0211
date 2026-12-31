@@ -397,6 +397,26 @@ class DB:
         rows = self.s.find("daily_updates", [("date", ">=", start), ("date", "<", end)])
         return sorted(rows, key=lambda d: (d["date"], d["system_id"]), reverse=True)
 
+    # ================================================================ events（行事曆）
+    def add_event(self, data: dict, now: datetime) -> int:
+        eid = self.s.next_id("events")
+        self.s.set("events", eid, {"id": eid, **data, "created_at": now.isoformat(), "updated_at": now.isoformat()})
+        return eid
+
+    def event(self, event_id: int) -> dict | None:
+        return self.s.get("events", int(event_id))
+
+    def update_event(self, event_id: int, data: dict, now: datetime) -> None:
+        self.s.update("events", int(event_id), {**data, "updated_at": now.isoformat()})
+
+    def delete_event(self, event_id: int) -> None:
+        self.s.delete("events", int(event_id))
+
+    def events(self, start: str, end: str) -> list[dict]:
+        """start <= 日期 < end（YYYY-MM-DD），依日期、時間排序（沒填時間的排在當天最前面）。"""
+        rows = self.s.find("events", [("date", ">=", start), ("date", "<", end)])
+        return sorted(rows, key=lambda e: (e["date"], e.get("start") or "", e["id"]))
+
     # ================================================================ reports
     def save_report(self, name: str, content: str, now: datetime) -> None:
         self.s.set("reports", name, {"name": name, "content": content, "created_at": now.isoformat()})

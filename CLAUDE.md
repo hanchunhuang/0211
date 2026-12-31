@@ -69,6 +69,7 @@ marked（公告頁「只標記已公告」的紀錄：`pipeline.record_marked`�
 | `changes` | 系統修改紀錄（修改回報、更新報告、手動完成、每日更新 `kind: daily`） |
 | `daily_updates` | 每日更新：id＝`{日期}_{系統}`；`range`（commit 範圍）、`version`、`resolved`／`partial`／`features`／`others`（清單）、`no_update`、`runs`。同一天跑多次會合併 |
 | `accounts` | 各單位登入各系統的帳號密碼：id＝groupId；`group_id`、`items`（JSON：`system_id`、`account`、`password`、`note`）、`updated_at`。刻意不放在 `groups`，不進統計、報表、Claude 提示；只在單位列表（直接顯示帳號、密碼、備註，網址可點；✏️ 編輯開對話框，表單在 `_accounts.html`）與群組頁出現，存檔都是 `/admin/groups/{id}/accounts`（帶 `next` 回原頁） |
+| `events` | 行事曆：流水號 id；`kind`（visit 拜訪／scheduled 已排事情）、`date`、`start`／`end`（HH:MM，選填）、`title`、`note`、`author`（填寫人） |
 | `kv` | 雜項：`last_update_commit:{系統}`、`last_daily_commit:{系統}`（每日更新比對到的版本）、`system_summary:{系統}` 等 |
 
 時間一律存成含時區（Asia/Taipei）的 ISO 字串，可以直接用字串比較。JSON 類欄位（`message_ids`、`issue_ids`、`notes`、`analysis`）存成字串。
@@ -87,9 +88,9 @@ marked（公告頁「只標記已公告」的紀錄：`pipeline.record_marked`�
 
 ## 後台頁面
 
-選單順序：每日更新 → 問題 → 問題單位報表 → 公告 → 統計報表 → 原始訊息 → 單位。各頁說明：
+選單順序：行事曆 → 每日更新 → 問題 → 問題單位報表 → 公告 → 統計報表 → 原始訊息 → 單位。各頁說明：
 
-每日更新（登入後的首頁；每天左右兩欄並排「✅ 解決的問題」「✨ 新功能（＋其他修改）」，每項標系統，下方列各系統 git 範圍；
+行事曆（`/admin/calendar`、`calendar_month`：月曆從星期一開始，下方列當月行程；手機只顯示清單；新增／修改都在對話框，可刪除；讓團隊掌握可以一起去的拜訪）→ 每日更新（登入後的首頁仍是這頁；每天左右兩欄並排「✅ 解決的問題」「✨ 新功能（＋其他修改）」，每項標系統，下方列各系統 git 範圍；
 沒執行／無更新的日子也列出）→ 問題（以日期為主的看板，見下）→ 原始訊息（中心分頁、月份、下載當月 CSV）
 → 問題單位報表（`/admin/unit-report`、`build_unit_report`：每天／每月各單位提出與解決的問題，可下載 CSV；問題頁手動新增的問題也列入——
 有指定單位的列在該單位並標「➕ 手動新增」，沒指定的另列「手動新增（未指定單位）」；「不收集」的群組排在最後、標「不收集・不統計」，不算進總數；
