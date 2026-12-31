@@ -1253,7 +1253,7 @@ def test_calendar_events(env):
     assert r.headers["location"] == "/admin/calendar?month=2027-01#d2027-01-05"
     client.post("/admin/calendar/events", data={"kind": "scheduled", "date": "2027-01-05", "title": "系統教育訓練"}, headers=h)
     page = client.get("/admin/calendar?month=2027-01").text
-    assert "2027 年 1 月" in page and "14:00 拜訪椰子園日照中心" in page and "系統教育訓練" in page
+    assert "2027 年 1 月" in page and "🚗 14:00 拜訪椰子園日照中心" in page and "系統教育訓練" in page
     assert "&lt;b&gt;一起去的人請留言" in page and "<b>一起去的人請留言" not in page   # 備註跳脫
     assert 'value="Eva"' in page and "接下來的拜訪 1 筆" in page
     evs = bot.db.events("2027-01-01", "2027-02-01")

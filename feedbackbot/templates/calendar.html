@@ -69,7 +69,7 @@ dialog.ev-dlg textarea { min-height: 70px; }
     {% for e in d.events %}
     <button type="button" class="ev {{ e.kind }}" onclick="evEdit(this)" title="{{ EVENT_KINDS[e.kind] }} {{ e.start }}{{ '–' ~ e.end if e.end }} {{ e.title }}（{{ e.author }}）"
       data-id="{{ e.id }}" data-kind="{{ e.kind }}" data-date="{{ e.date }}" data-start="{{ e.start }}" data-end="{{ e.end }}"
-      data-title="{{ e.title }}" data-note="{{ e.note }}" data-author="{{ e.author }}">{% if e.start %}{{ e.start }} {% endif %}{{ e.title }}</button>
+      data-title="{{ e.title }}" data-note="{{ e.note }}" data-author="{{ e.author }}">{% if e.kind == 'visit' %}🚗 {% endif %}{% if e.start %}{{ e.start }} {% endif %}{{ e.title }}</button>
     {% endfor %}
   </div>
   {% endfor %}{% endfor %}
